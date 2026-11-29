@@ -102,3 +102,4 @@ Route::get('/content-image/{id}',[App\Http\Controllers\PublicController::class,'
 Route::view('/lost-found','transactions.select')->middleware('auth');
 
 require __DIR__.'/cvu.php';
+require __DIR__.'/mobile-cvu.php';

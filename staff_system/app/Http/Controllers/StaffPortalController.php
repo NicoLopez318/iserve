@@ -3,7 +3,7 @@ namespace App\Http\Controllers;
 
 use App\Models\{User,ServiceRequest,Report,Organization,Event,Assignment,Attendance,Journal,Point};
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\{DB,Storage,Hash};
+use Illuminate\Support\Facades\{DB,Storage,Hash,Schema};
 use Illuminate\Support\Str;
 use Illuminate\Support\Collection;
 use App\Support\StaffDrafts;
@@ -91,10 +91,6 @@ class StaffPortalController extends Controller
    if(str_contains($label,'overdue'))return $reports->whereIn('status',['pending','awaiting_admin'])->where('created_at','<',now()->subDay())->count();return $reports->where('status',$status)->count();
   }
   return match(true){
-   str_contains($label,'overall student')=>Assignment::count(),
-   str_contains($label,'on duty')=>Attendance::whereNotNull('assignment_id')->whereDate('time_in',today())->count(),
-   str_contains($label,'from complaints')=>Assignment::where('offense','like','%CMP%')->count(),
-   str_contains($label,'awaiting assignment')=>$q->where('kind','complaint')->where('status','approved')->whereDoesntHave('user.assignment')->count(),
    str_contains($label,'recognized')=>Organization::count(),
    str_contains($label,'proposals')=>$q->whereIn('kind',['leadership','activity'])->whereIn('status',['pending','in_review'])->count(),
    str_contains($label,'achievements')=>$q->where('kind','achievement')->whereIn('status',['pending','in_review'])->count(),
@@ -234,13 +230,21 @@ class StaffPortalController extends Controller
   }
   $assignments=Assignment::with(['user','attendances','journals'])->latest()->get();$students=User::where('account_type','student')->get();
   $checkedStudent=null;
+  $community=null;
   if($page==='community'){
-   $r->validate(['check_student'=>'nullable|integer|min:1']);
+   $filters=$r->validate([
+    'check_student'=>'nullable|integer|min:1','search'=>'nullable|string|max:200',
+    'source'=>'nullable|in:Complaint,Manual','status'=>'nullable|in:in-progress,final-review,completed,awaiting-assignment',
+    'tab'=>'nullable|in:new','archive'=>'nullable|boolean',
+   ]);
    if($r->filled('check_student')){
     $checkedStudent=$students->firstWhere('id',$r->integer('check_student'));
     abort_unless($checkedStudent,404);
    }
-   $assignments->load('feedbackEntries.author');
+   $community=$this->communityOverview($r,$assignments,$filters);
+   if($r->boolean('export'))return $this->exportCommunityService($community['rows']);
+   $community['feedbackAvailable']=Schema::hasTable('assignment_feedback_entries');
+   if($community['feedbackAvailable'])$assignments->load('feedbackEntries.author');
   }
   $communityHourLimits=$r->user()->role==='cvu_head'?CommunityServiceHours::limits():[];
   $attendance=Attendance::with(['user','event','assignment'])->where('status','pending')->get();$journals=Journal::with('assignment.user')->where('status','pending')->get();
@@ -276,7 +280,7 @@ class StaffPortalController extends Controller
   $contentLibrary=$page==='content'?$this->contentLibrary($r):null;
   $slots=array_map(fn($slot)=>[...$slot,'end'=>$slot['end']??'—'],$this->metadata('clearance-slots'));$rules=$this->metadata('points-rules');
   $designs=json_decode(file_get_contents(base_path('design-pages.json')),true);$design=$designs[$r->user()->role][$page]??['title'=>$menus[$page],'description'=>''];
-  if(!$sluReports&&!$cvuDashboard)foreach($design['cards']??[] as $i=>$card)$design['cards'][$i]['value']=$this->cardValue($r,$card['label'],$page);
+  if(!$sluReports&&!$cvuDashboard)foreach($design['cards']??[] as $i=>$card)$design['cards'][$i]['value']=$community['counts'][$i]??$this->cardValue($r,$card['label'],$page);
   $cvuSummary=collect();$cvuReviewQueue=null;$cvuCommunityStats=[];
   if($cvuDashboard){
    $cvuSummary=$this->scope($r)->whereDate('created_at',today())
@@ -319,7 +323,7 @@ class StaffPortalController extends Controller
   $sluActivity=$sluDashboard?$this->sluActivity($r):collect();
   $orgDirectory=$sluOrganizations&&!$membershipTab?$this->organizationDirectory($r,$organizations,$organizationPoints):null;
   $orgForm=$sluOrganizations?$this->organizationFormOptions():null;
-  return view('workspace.page',compact('selectedReport','reportHistory','selectedRequest','selectedHistory','page','menus','design','requests','reports','reportPeriods','sluReportActivity','counts','reportCounts','organizations','events','eventVenues','eventCalendar','assignments','students','attendance','journals','points','leadershipPoints','scoringPublication','scoringHistory','audit','contentLibrary','slots','rules','sfuPrograms','sfuSummary','fullSluQueue','fullProposalQueue','sluDeadlines','sluActivity','membershipTab','orgDirectory','orgForm','achievementCategories','achievementMatch','cvuSummary','cvuReviewQueue','cvuCommunityStats','archivedRequestCount','communityHourLimits','checkedStudent'));
+  return view('workspace.page',compact('selectedReport','reportHistory','selectedRequest','selectedHistory','page','menus','design','requests','reports','reportPeriods','sluReportActivity','counts','reportCounts','organizations','events','eventVenues','eventCalendar','assignments','students','attendance','journals','points','leadershipPoints','scoringPublication','scoringHistory','audit','contentLibrary','slots','rules','sfuPrograms','sfuSummary','fullSluQueue','fullProposalQueue','sluDeadlines','sluActivity','membershipTab','orgDirectory','orgForm','achievementCategories','achievementMatch','cvuSummary','cvuReviewQueue','cvuCommunityStats','archivedRequestCount','communityHourLimits','checkedStudent','community'));
  }
  private function contentLibrary(Request $request):array
  {
@@ -847,6 +851,63 @@ class StaffPortalController extends Controller
   return back()->with('success','Scoring rules saved.')->with('scoring_rules_saved',true);
  }
  public function assignment(Request $r){$this->only($r,'cvu_head');\App\Support\StaffDrafts::assertOwned($r->user(),'assignment',$r->input('draft_id'));$schedule=$r->validate(['start_date'=>'required|date','target_date'=>'required|date|after_or_equal:start_date','duty_start'=>'required|date_format:H:i','duty_end'=>'required|date_format:H:i|after:duty_start']);$r->merge(['note'=>trim(($r->note??'')."\nStart: ".$schedule['start_date']."; Target: ".$schedule['target_date']."; Duty: ".$schedule['duty_start'].' - '.$schedule['duty_end'])]);$response=app(StaffController::class)->assignment($r);\App\Support\StaffDrafts::consume($r->user(),'assignment',$r->input('draft_id'));return $response;}
+ private function communityOverview(Request $request, Collection $assignments, array $filters): array
+ {
+  $linkedTickets=$assignments->flatMap(fn($assignment)=>$assignment->complaintReferences())->unique()->flip();
+  $cases=$this->scope($request)->where('kind','complaint')->where('status','approved')->with('user')->latest()->get()
+   ->reject(fn($case)=>$linkedTickets->has(strtoupper($case->ticket)));
+  $records=$assignments->map(function($assignment){
+   $minutes=(int)$assignment->attendances->where('status','approved')->sum('minutes');
+   $status=match(true){
+    $assignment->status==='completed'=>'completed',
+    $minutes >= $assignment->required_minutes=>'final-review',
+    default=>'in-progress',
+   };
+   return ['record'=>$assignment,'user'=>$assignment->user,'source'=>$assignment->complaintReferences()?'Complaint':'Manual',
+    'status'=>$status,'reference'=>$assignment->record_number,'minutes'=>$minutes,'required'=>$assignment->required_minutes,
+    'case'=>$assignment->offense];
+  });
+  $archive=$request->boolean('archive');
+  $new=!$archive&&($filters['tab']??null)==='new';
+  $rows=$new?$cases->map(fn($case)=>['record'=>null,'user'=>$case->user,'source'=>'Complaint','status'=>'awaiting-assignment',
+   'reference'=>$case->ticket,'minutes'=>0,'required'=>null,'case'=>$case->complaintType()])
+   :$records->filter(fn($row)=>($row['status']==='completed')===$archive);
+  $search=Str::lower(trim($filters['search']??''));
+  $rows=$rows->filter(fn($row)=>(empty($filters['source'])||$row['source']===$filters['source'])
+   &&(empty($filters['status'])||$row['status']===$filters['status'])
+   &&($search===''||Str::contains(Str::lower(implode(' ',[$row['user']->name,$row['user']->student_id,$row['reference'],$row['case']])), $search)));
+
+  $today=today();
+  $logs=Attendance::with(['user','assignment'])->whereNotNull('assignment_id')->where(fn($query)=>$query
+   ->where('status','pending')->orWhereBetween('time_in',[$today,$today->copy()->endOfDay()])
+   ->orWhereBetween('time_out',[$today,$today->copy()->endOfDay()]))->latest('time_in')->get();
+  return [
+   'archive'=>$archive,'new'=>$new,'rows'=>$rows,'archivedCount'=>$records->where('status','completed')->count(),
+   'complaintIds'=>ServiceRequest::where('kind','complaint')->whereIn('ticket',$linkedTickets->keys())
+    ->pluck('id','ticket')->mapWithKeys(fn($id,$ticket)=>[strtoupper($ticket)=>$id]),
+   'counts'=>[$assignments->pluck('user_id')->unique()->count(),$logs->where('status','in_progress')
+    ->filter(fn($log)=>$log->time_in?->isSameDay($today))->pluck('user_id')->unique()->count(),
+    $records->where('source','Complaint')->count(),$cases->count()],
+   'statuses'=>['in-progress'=>'In progress','final-review'=>'Final Review','completed'=>'Completed','awaiting-assignment'=>'Awaiting Assignment'],
+   'todayLogs'=>$logs->filter(fn($log)=>$log->time_in?->isSameDay($today)||$log->time_out?->isSameDay($today)),
+   'earlierLogs'=>$logs->filter(fn($log)=>!$log->time_in?->isSameDay($today)&&!$log->time_out?->isSameDay($today)),
+  ];
+ }
+
+ private function exportCommunityService(Collection $rows)
+ {
+  return response()->streamDownload(function() use ($rows){
+   $csv=fopen('php://output','w');
+   fputcsv($csv,['Reference','Student ID','Student or Reporter','Case','Source','Verified Hours','Required Hours','Status']);
+   foreach($rows as $row){
+    $cells=[$row['reference'],$row['user']->student_id,$row['user']->name,$row['case'],$row['source'],$row['minutes']/60,
+     $row['required']===null?null:$row['required']/60,Str::headline($row['status'])];
+    fputcsv($csv,array_map(fn($value)=>preg_match('/^\s*[=+@-]/',(string)$value)?"'".$value:$value,$cells));
+   }
+   fclose($csv);
+  },'iserve-community-service-'.now()->format('Ymd').'.csv',['Content-Type'=>'text/csv; charset=UTF-8']);
+ }
+
  public function communityServiceHours(Request $request)
  {
   $this->only($request,'cvu_head');
@@ -885,6 +946,10 @@ class StaffPortalController extends Controller
  public function assignmentFeedback(Request $request, Assignment $assignment)
  {
   $this->only($request,'cvu_head');
+  if(!Schema::hasTable('assignment_feedback_entries')){
+   return back()->withErrors(['feedback'=>'Community service feedback requires a database update.'])->withInput()
+    ->with('community_feedback_assignment',$assignment->id);
+  }
   $feedback=$request->validate(['feedback'=>'required|string|max:3000']);
   DB::transaction(function()use($request,$assignment,$feedback){
    $assignment->feedbackEntries()->create(['author_id'=>$request->user()->id,'message'=>$feedback['feedback']]);

@@ -3,7 +3,7 @@ namespace Tests\Feature;
 use Tests\TestCase;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
-use Illuminate\Support\Facades\{Storage,DB};
+use Illuminate\Support\Facades\{Storage,DB,Schema};
 use App\Models\{User,Organization,Event,ServiceRequest,Assignment,Attendance,Point,Report};
 use App\Http\Controllers\StaffPortalController;
 class StaffManagementTest extends TestCase {
@@ -533,6 +533,69 @@ class StaffManagementTest extends TestCase {
   $this->get($page)->assertOk()->assertSee('Feedback to Student')->assertSeeInOrder(['Bring your verification slip',$message]);
  }
 
+ public function test_cvu_community_workspace_opens_when_feedback_migration_is_pending():void
+ {
+  $head=$this->actor('cvu_head');
+  $student=$this->actor('student');
+  $assignment=$student->assignments()->create([
+   'record_number'=>'CV-FEEDBACK-MIGRATION','offense'=>'Campus conduct','severity'=>'Minor',
+   'department'=>'Library','supervisor'=>'Unit Supervisor','required_minutes'=>120,
+  ]);
+  $page='/workspace/community';
+  $feedbackUrl='/workspace/assignment/'.$assignment->id.'/feedback';
+  Schema::drop('assignment_feedback_entries');
+
+  $this->actingAs($head)->get($page)->assertOk()->assertSeeText($assignment->record_number)
+   ->assertSeeText('Community service feedback requires a database update.')->assertDontSeeText('Send Feedback');
+  $this->from($page)->post($feedbackUrl,['feedback'=>'Please submit your journal.'])
+   ->assertRedirect($page)->assertSessionHasErrors('feedback');
+
+  $migration=require database_path('migrations/2026_11_28_000001_create_assignment_feedback_entries.php');
+  $migration->up();
+  $this->get($page)->assertOk()->assertSeeText('Send Feedback');
+  $this->post($feedbackUrl,['feedback'=>'Please submit your journal.'])->assertRedirect($page)->assertSessionHasNoErrors();
+  $this->assertSame('Please submit your journal.',$assignment->feedbackEntries()->sole()->message);
+ }
+
+ public function test_cvu_community_workspace_filters_exports_and_reviews_service_logs():void
+ {
+  $head=$this->actor('cvu_head');
+  $student=$this->actor('student');
+  $page='/workspace/community';
+  $assignment=['severity'=>'Minor','department'=>'Library','supervisor'=>'Unit Supervisor','required_minutes'=>120];
+  $linked=$student->assignments()->create($assignment+['record_number'=>'CV-LINKED','offense'=>'Complaint COM-LINKED']);
+  $manual=$student->assignments()->create($assignment+['record_number'=>'CV-MANUAL','offense'=>'Campus conduct']);
+  $completed=$student->assignments()->create($assignment+['record_number'=>'CV-ARCHIVED','offense'=>'Old case','status'=>'completed']);
+  foreach(['COM-LINKED','CMP-NEW'] as $ticket){
+   $student->requests()->create(['kind'=>'complaint','ticket'=>$ticket,'status'=>'approved','details'=>['complaint_type'=>'Bullying']]);
+  }
+  $log=$linked->attendances()->create(['user_id'=>$student->id,'time_in'=>today()->addHours(8),'time_out'=>today()->addHours(9),
+   'minutes'=>60,'status'=>'pending','photo_in'=>'attendance/test.png']);
+  $this->actingAs($head)->get($page.'?source=Complaint')->assertOk()->assertSeeText('Active Service Assignment')
+   ->assertSee('data-dialog="assignment-'.$linked->id.'"',false)->assertDontSee('data-dialog="assignment-'.$manual->id.'"',false)
+   ->assertSeeText('Request Report')->assertSeeText('Verify Log')->assertSee('/staff/attendance/'.$log->id.'/evidence/in')
+   ->assertSeeText('Service Assignment')->assertSee('/workspace/complaints?review=')
+   ->assertSeeText('Documentation')->assertSeeText('1 pending')->assertSee('href="#service-log-'.$log->id.'"',false);
+  $newCases=$page.'?tab=new';
+  $this->get($newCases)->assertOk()->assertSeeText('From Complaints')
+   ->assertSeeTextInOrder(['Case Reference','Name','Student Number','Case','Action','CMP-NEW',$student->name,$student->student_id,'Bullying','Assign'])
+   ->assertSee('Complaint CMP-NEW&quot;',false)->assertDontSee('Complaint COM-LINKED&quot;',false)
+   ->assertDontSee('id="attendance-verification"',false);
+  $this->get($newCases.'&search=unmatched')->assertOk()->assertSeeText('No new cases match this view.');
+  $this->from($newCases)->post('/workspace/assignments',[
+   'user_id'=>$student->id,'offense'=>'Complaint CMP-NEW','severity'=>'Minor','department'=>'Library',
+   'supervisor'=>'Unit Supervisor','required_hours'=>2,'start_date'=>today()->toDateString(),
+   'target_date'=>today()->addWeek()->toDateString(),'duty_start'=>'08:00','duty_end'=>'12:00',
+  ])->assertRedirect($newCases)->assertSessionHasNoErrors();
+  $this->get($newCases)->assertOk()->assertSeeText('No new cases match this view.');
+  $this->get($page.'?archive=1')->assertOk()->assertSeeText('Archived Service Assignments')
+   ->assertSee('data-dialog="assignment-'.$completed->id.'"',false)->assertDontSee('data-dialog="assignment-'.$linked->id.'"',false);
+  $csv=$this->get($page.'?export=1&search=CV-LINKED')->assertOk()->streamedContent();
+  $this->assertStringContainsString('CV-LINKED',$csv);
+  $this->assertStringNotContainsString('CV-MANUAL',$csv);
+  $this->actingAs($this->actor('slu_head'))->get($page.'?export=1')->assertNotFound();
+ }
+
  public function test_cvu_can_assign_multiple_violations_and_verify_each_record_separately():void
  {
   $head=$this->actor('cvu_head');
@@ -549,7 +612,9 @@ class StaffManagementTest extends TestCase {
   $session=$first->attendances()->create([
    'user_id'=>$student->id,'time_in'=>now()->subHours(2),'time_out'=>now(),'minutes'=>120,'status'=>'pending',
   ]);
-  $this->get($page)->assertOk()->assertSee('Add Violation')->assertSee('Campus conduct')->assertSee('Laboratory safety');
+  $this->get($page)->assertOk()->assertSee('Add Student')->assertSee('Campus conduct')->assertSee('Laboratory safety')
+   ->assertSeeText('Duty Schedule')->assertSeeText(today()->format('M j').' · 8:00 AM – 12:00 PM')
+   ->assertSeeText('Verify required hours and all journal modules first.');
   $this->post('/staff/attendance/'.$session->id,['status'=>'approved','review_note'=>'Verified time in and time out.'])
    ->assertRedirect()->assertSessionHasNoErrors();
   $this->assertSame(120,$first->approvedMinutes());

@@ -75,6 +75,7 @@ class CvuFlowController extends Controller {
   }
   $u->update(['values_verified_at'=>now()]);
   $r->session()->forget('cvu.code');
+  if($r->routeIs('mobile.cvu.*'))return response()->json(['message'=>'Student ID confirmed.']);
   return redirect('/community-link?linked=1');
  }
 }

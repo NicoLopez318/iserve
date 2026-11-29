@@ -8,4 +8,9 @@ class Assignment extends Model {
  public function journals(){return $this->hasMany(Journal::class);}
  public function feedbackEntries(){return $this->hasMany(AssignmentFeedbackEntry::class)->latest('id');}
  public function approvedMinutes():int{return (int)$this->attendances()->where('status','approved')->sum('minutes');}
+ public function complaintReferences(): array
+ {
+  preg_match_all('/\b(?:COM|CMP)-[A-Z0-9]+(?:-[A-Z0-9]+)*\b/i', $this->offense, $matches);
+  return array_map('strtoupper', $matches[0]);
+ }
 }

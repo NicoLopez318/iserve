@@ -378,6 +378,224 @@
 .cvu-record-footer nav > * { padding: 4px; }
 .cvu-record-footer [aria-current] { font-weight: 700; }
 
+.cvu-community-toolbar {
+    display: flex;
+    justify-content: flex-end;
+    gap: 6px;
+    margin-bottom: 8px;
+}
+.cvu-community-toolbar .cvu-record-action { min-width: 86px; }
+.cvu-community-outline,
+.cvu-community-outline:hover {
+    border: 1px solid #ee777b;
+    background: transparent;
+    color: var(--cvu-link);
+}
+.cvu-community-outline:hover { background: var(--cvu-table-head); }
+.cvu-community-navigation {
+    display: flex;
+    align-items: center;
+    gap: clamp(8px, 1.3vw, 19px);
+    margin: clamp(10px, 1.6vw, 23px) 0 5px;
+}
+.cvu-community-navigation nav {
+    flex: 1;
+    display: flex;
+    gap: clamp(7px, 1.6vw, 23px);
+    padding: 0 6px;
+    border: 1px solid var(--cvu-line);
+    border-radius: 6px;
+    background: var(--cvu-panel);
+}
+.cvu-community-navigation nav a {
+    padding: 6px clamp(10px, 2.5vw, 36px);
+    border-bottom: 2px solid transparent;
+    color: var(--cvu-muted);
+    font-size: clamp(10px, .98vw, 14px);
+    font-weight: 600;
+}
+.cvu-community-navigation nav a[aria-current],
+.cvu-community-navigation nav a:hover { border-color: var(--cvu-link); color: var(--cvu-link); }
+.cvu-community-navigation .cvu-archive-link { width: 28%; }
+.cvu-community-navigation .cvu-archive-link[aria-current] { box-shadow: inset 0 0 0 1px var(--cvu-link); }
+.cvu-community-hint {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    margin: 0 0 5px;
+    padding: 2px 10px;
+    border: 1px solid var(--cvu-line);
+    border-radius: 6px;
+    background: var(--cvu-panel);
+    color: var(--cvu-muted);
+    font-size: clamp(9px, .8vw, 11px);
+}
+.cvu-community-hint span { font-size: 1.4em; }
+.cvu-community-page .cvu-record-panel { min-height: clamp(280px, 32.8vw, 472px); }
+.cvu-community-records { padding: 7px clamp(4px, .9vw, 13px) 0; }
+.cvu-community-records .cvu-record-filters { margin-bottom: 12px; }
+.cvu-community-records .cvu-record-search { margin-right: clamp(0px, 3.4vw, 49px); }
+.cvu-community-page .cvu-record-table th:nth-child(1) { width: 21%; }
+.cvu-community-page .cvu-record-table th:nth-child(2) { width: 18%; }
+.cvu-community-page .cvu-record-table th:nth-child(3) { width: 25%; }
+.cvu-community-page .cvu-record-table th:nth-child(4) { width: 23%; }
+.cvu-community-page .cvu-record-table th:nth-child(5) { width: 13%; }
+.cvu-community-page .cvu-record-table small { margin: 0; color: var(--cvu-muted); }
+.cvu-community-page .cvu-community-new-cases { min-height: clamp(218px, 31.3vw, 450px); }
+.cvu-community-new-cases .cvu-record-table th:nth-child(1) { width: 23%; }
+.cvu-community-new-cases .cvu-record-table th:nth-child(2) { width: 18%; }
+.cvu-community-new-cases .cvu-record-table th:nth-child(3) { width: 24%; }
+.cvu-community-new-cases .cvu-record-table th:nth-child(4) { width: 17%; }
+.cvu-community-new-cases .cvu-record-table th:nth-child(5) { width: 18%; }
+.cvu-community-new-cases .cvu-record-table td { padding-block: clamp(5px, .6vw, 9px); }
+.cvu-community-page .cvu-record-status.is-in-progress { color: #175995; }
+.cvu-community-page .cvu-record-status.is-awaiting-assignment { color: #965900; }
+.cvu-community-page .cvu-record-status:is(.is-final-review, .is-completed) { color: #187338; }
+.cvu-workspace.Dark .cvu-community-page .cvu-record-status.is-in-progress { color: #a1d2ff; }
+.cvu-workspace.Dark .cvu-community-page .cvu-record-status.is-awaiting-assignment { color: #ffcc80; }
+.cvu-workspace.Dark .cvu-community-page .cvu-record-status:is(.is-final-review, .is-completed) { color: #99d6a7; }
+.cvu-service-progress {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--cvu-muted);
+    font-size: .9em;
+}
+.cvu-service-progress progress {
+    appearance: none;
+    width: min(70%, 100px);
+    height: clamp(6px, .8vw, 11px);
+    overflow: hidden;
+    border: 0;
+    border-radius: 999px;
+    background: #d6d6d6;
+}
+.cvu-service-progress progress::-webkit-progress-bar { background: #d6d6d6; }
+.cvu-service-progress progress::-webkit-progress-value { border-radius: 999px; background: #168117; }
+.cvu-service-progress progress::-moz-progress-bar { border-radius: 999px; background: #168117; }
+.cvu-community-logs {
+    margin: clamp(10px, 1.3vw, 19px) 0 18px;
+    padding-block: clamp(10px, 1.5vw, 22px);
+}
+.cvu-community-logs :is(h2, h3) { justify-content: center; text-align: center; }
+.cvu-community-logs h3 { margin: 14px 0 4px; font-size: 12px; }
+.cvu-community-logs .empty { margin: 0; padding: 12px; color: var(--cvu-muted); }
+.cvu-service-log {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    align-items: center;
+    gap: 8px;
+    width: min(100%, 660px);
+    margin-inline: auto;
+    text-align: center;
+    font-size: clamp(10px, 1vw, 14px);
+}
+.cvu-service-log + .cvu-service-log { margin-top: 9px; padding-top: 9px; border-top: 1px solid var(--cvu-line); }
+.cvu-service-log :is(strong, time, .cvu-service-log-student span) { display: block; overflow-wrap: anywhere; }
+.cvu-service-log-time { border-inline-start: 1px solid var(--cvu-line); }
+.cvu-service-log-time a {
+    display: inline-block;
+    margin-top: 5px;
+    padding: 3px 5px;
+    border-radius: 4px;
+    background: var(--cvu-table-head);
+    font-size: .9em;
+}
+.cvu-service-log-time a:hover { text-decoration: underline; }
+.cvu-service-log-actions { display: grid; gap: 5px; justify-items: stretch; }
+.cvu-service-log-actions button { min-height: 24px; }
+.cvu-service-verify, .cvu-service-verify:hover { background: #08740a; border-color: #08740a; }
+
+.cvu-workspace .cvu-assignment-monitor {
+    inset: 0;
+    margin: auto;
+    width: min(356px, calc(100vw - 24px));
+    max-height: calc(100dvh - 24px);
+    padding: 13px 17px 15px;
+    border-color: var(--cvu-line);
+    border-radius: 8px;
+    background: var(--cvu-panel);
+    color: inherit;
+    font: 12px/1.35 Montserrat, Inter, sans-serif;
+}
+.cvu-assignment-monitor h2 { margin: 0 0 7px; font-size: 18px; }
+.cvu-assignment-monitor h2:focus { outline: none; }
+.cvu-assignment-monitor .close-dialog { top: 4px; right: 4px; color: var(--cvu-muted); }
+.cvu-assignment-monitor :focus-visible { outline: 2px solid var(--cvu-link); outline-offset: 2px; }
+.cvu-assignment-monitor-body { padding-inline: min(3vw, 10px); }
+.cvu-assignment-student { margin-bottom: 7px; }
+.cvu-assignment-student strong { display: block; font-size: 13px; }
+.cvu-assignment-student span { color: var(--cvu-muted); }
+.cvu-assignment-monitor .cvu-case-facts { gap: 5px 13px; }
+.cvu-assignment-case { display: flex; flex-wrap: wrap; gap: 2px 12px; }
+.cvu-assignment-monitor a { color: #5041bb; text-decoration: underline; }
+.cvu-workspace.Dark .cvu-assignment-monitor a { color: #cbbeff; }
+.cvu-assignment-section { margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--cvu-line); }
+.cvu-assignment-section h3 { margin: 0 0 7px; font-size: 12px; font-weight: 600; }
+.cvu-assignment-section > p { margin: 0 0 2px; color: var(--cvu-muted); }
+.cvu-assignment-section > small { display: block; margin-top: 3px; color: var(--cvu-muted); }
+.cvu-assignment-monitor .cvu-service-progress { gap: 10px; font-size: inherit; }
+.cvu-assignment-monitor .cvu-service-progress progress { flex: 1; height: 13px; }
+.cvu-assignment-monitor .cvu-assignment-edit {
+    margin: 11px 0 4px;
+    background: var(--cvu-table-head);
+    color: var(--cvu-link);
+}
+.cvu-workspace.Light .cvu-assignment-monitor .cvu-assignment-edit,
+.cvu-workspace.Light .cvu-assignment-submission summary { background: #fdfdfd; }
+.cvu-assignment-submission { margin-bottom: 4px; }
+.cvu-assignment-submission summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 7px 2px 5px;
+    border: 1px solid #ee777b;
+    border-radius: 5px;
+    background: var(--cvu-table-head);
+    cursor: pointer;
+    font-weight: 600;
+}
+.cvu-assignment-submission summary::-webkit-details-marker { display: none; }
+.cvu-assignment-submission summary::after {
+    content: "";
+    width: 6px;
+    height: 6px;
+    margin-left: auto;
+    border: solid var(--cvu-muted);
+    border-width: 1px 1px 0 0;
+    transform: rotate(45deg);
+}
+.cvu-assignment-submission[open] summary::after { transform: rotate(135deg); }
+.cvu-assignment-submission summary img { width: 16px; margin-right: 5px; filter: grayscale(1); }
+.cvu-assignment-pending { color: var(--cvu-link); }
+.cvu-assignment-submitted { color: #187338; }
+.cvu-workspace.Dark .cvu-assignment-submitted { color: #99d6a7; }
+.cvu-assignment-submission-body { padding: 3px 7px; font-size: 11px; }
+.cvu-assignment-submission-body article { padding-block: 6px; border-bottom: 1px solid var(--cvu-line); }
+.cvu-assignment-submission-body article small { margin-left: 4px; color: var(--cvu-muted); }
+.cvu-assignment-submission-body p { margin: 4px 0; overflow-wrap: anywhere; }
+.cvu-assignment-evidence { display: flex; flex-wrap: wrap; gap: 4px 10px; }
+.cvu-assignment-complete { margin: 18px 0 8px; text-align: center; }
+.cvu-assignment-complete button { padding: 8px 10px; background: #d80404; }
+.cvu-assignment-complete button:disabled { opacity: .65; }
+.cvu-assignment-complete small { display: block; margin-top: 7px; color: var(--cvu-muted); }
+.cvu-assignment-feedback { padding-top: 7px; border-top: 1px solid var(--cvu-line); }
+.cvu-assignment-feedback summary { color: var(--cvu-link); cursor: pointer; font-size: 11px; }
+.cvu-assignment-feedback form { margin-top: 7px; }
+.cvu-assignment-feedback form button { margin-top: 7px; }
+
+@media (max-width: 520px) {
+    .cvu-community-page :is(.cvu-record-panel, .cvu-community-new-cases) { min-height: 0; }
+    .cvu-community-records .cvu-record-search { margin-right: 0; }
+    .cvu-community-navigation nav a { padding-inline: 7px; }
+    .cvu-community-navigation .cvu-archive-link { min-width: 110px; }
+    .cvu-service-log { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .cvu-service-log-student, .cvu-service-log-actions { grid-column: 1 / -1; }
+    .cvu-service-log-time:nth-child(2) { border-inline-start: 0; }
+    .cvu-service-log-actions { grid-auto-flow: column; justify-content: center; }
+}
+
 .cvu-workspace .cvu-case-dialog {
     width: min(342px, calc(100vw - 24px));
     max-height: calc(100dvh - 24px);

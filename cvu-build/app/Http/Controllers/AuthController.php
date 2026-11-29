@@ -10,21 +10,32 @@ class AuthController extends Controller {
   $v=$r->validate(['login'=>'required|string|max:255','password'=>'required|string']);
   $field=filter_var($v['login'],FILTER_VALIDATE_EMAIL)?'email':'username';
   $u=User::where($field,$v['login'])->first();
-  if(!$u||!Hash::check($v['password'],$u->password))return back()->withErrors(['login'=>'The account or password is incorrect.'])->onlyInput('login');
+  if(!$u||!Hash::check($v['password'],$u->password)){
+   if($r->routeIs('mobile.cvu.*'))throw \Illuminate\Validation\ValidationException::withMessages(['login'=>'The account or password is incorrect.']);
+   return back()->withErrors(['login'=>'The account or password is incorrect.'])->onlyInput('login');
+  }
+  if($r->routeIs('mobile.cvu.*'))abort_unless($u->account_type==='student'&&!$u->isStaff(),403,'Use a student account to sign in.');
   if($u->two_factor){
    $code=(string)random_int(100000,999999);
    $r->session()->put('challenge',['user'=>$u->id,'hash'=>Hash::make($code),'expires'=>time()+600,'remember'=>$r->boolean('remember')]);
    Mail::raw("Your iServe sign-in code is ".$code.". It expires in 10 minutes.",fn($m)=>$m->to($u->email)->subject('iServe sign-in code'));
+   if($r->routeIs('mobile.cvu.*'))return response()->json(['challenge'=>true])->header('Cache-Control','private, no-store');
    return redirect('/two-factor');
   }
   Auth::login($u,$r->boolean('remember'));$r->session()->regenerate();
+  if($r->routeIs('mobile.cvu.*'))return app(MobileCvuController::class)->session($r);
   if(!$u->isStaff()&&!$u->hasVerifiedEmail())return redirect()->route('verification.notice');
   return redirect()->intended($u->isStaff()?'/staff':'/');
  }
  public function challenge(Request $r){
   $r->validate(['code'=>'required|digits:6']);$c=$r->session()->get('challenge');
-  if(!$c||$c['expires']<time()||!Hash::check($r->code,$c['hash']))return back()->withErrors(['code'=>'Incorrect or expired code.']);
-  $u=User::findOrFail($c['user']);Auth::login($u,$c['remember']);$r->session()->forget('challenge');$r->session()->regenerate();return redirect($u->isStaff()?'/staff':'/');
+  if(!$c||$c['expires']<time()||!Hash::check($r->code,$c['hash'])){
+   if($r->routeIs('mobile.cvu.*'))throw \Illuminate\Validation\ValidationException::withMessages(['code'=>'Incorrect or expired code.']);
+   return back()->withErrors(['code'=>'Incorrect or expired code.']);
+  }
+  $u=User::findOrFail($c['user']);Auth::login($u,$c['remember']);$r->session()->forget('challenge');$r->session()->regenerate();
+  if($r->routeIs('mobile.cvu.*'))return app(MobileCvuController::class)->session($r);
+  return redirect($u->isStaff()?'/staff':'/');
  }
  public function register(Request $r){
   $r->merge(['email'=>strtolower(trim((string)$r->email))]);
@@ -68,7 +79,7 @@ class AuthController extends Controller {
    :'Verification email sent.';
   return $page->with('success',$message);
  }
- public function logout(Request $r){Auth::logout();$r->session()->invalidate();$r->session()->regenerateToken();return redirect('/login');}
+ public function logout(Request $r){Auth::logout();$r->session()->invalidate();$r->session()->regenerateToken();if($r->routeIs('mobile.cvu.*'))return response()->noContent();return redirect('/login');}
  public function forgot(Request $r){$r->validate(['email'=>'required|email']);Password::sendResetLink($r->only('email'));return back()->with('success','If this email is registered, a reset link has been sent.');}
  public function reset(Request $r){
   $r->validate(['token'=>'required','email'=>'required|email','password'=>'required|confirmed|min:10']);

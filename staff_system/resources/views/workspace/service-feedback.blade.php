@@ -1,5 +1,4 @@
 <section aria-labelledby="feedback-title-{{ $assignment->id }}">
-    <h3 id="feedback-title-{{ $assignment->id }}">Feedback to Student</h3>
     @if(session('community_feedback_assignment') === $assignment->id)
         <p role="status">{{ session('success') }}</p>
     @endif

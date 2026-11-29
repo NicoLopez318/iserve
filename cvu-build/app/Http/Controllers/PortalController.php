@@ -110,7 +110,7 @@ class PortalController extends Controller {
   $this->requireCondition($r->user()->values_verified_at,422,'Confirm your Student ID before submitting a journal.');
   DB::transaction(function()use($r){
    $a=$this->activeServiceAssignment($r);
-   $required=[1=>0,2=>(int)ceil($a->required_minutes/3),3=>(int)ceil($a->required_minutes*2/3),4=>$a->required_minutes];
+   $required=$a->journalThresholds();
    $this->requireCondition($a->approvedMinutes()>=$required[$r->integer('module')],422,'This module is still locked.');
    $j=Journal::firstOrNew(['assignment_id'=>$a->id,'module'=>$r->integer('module')]);$this->rejectIf($j->exists&&$j->status==='approved',422,'An approved journal cannot be changed.');
    $resubmitted=$j->exists&&$j->status==='rejected';
@@ -119,6 +119,7 @@ class PortalController extends Controller {
     \App\Support\StaffAlerts::role('cvu_head','Duty journal ready to review','/workspace/community#duty-journal',$resubmitted?'resubmitted':'submissions');
    }
   });
+  if($r->routeIs('mobile.cvu.*'))return response()->json(['message'=>'Journal sent for review.']);
   return back()->with('success','Journal sent for review.');
  }
  public function clock(Request $r){
@@ -146,7 +147,10 @@ class PortalController extends Controller {
     $open->update(['time_out'=>now(),'minutes'=>$mins,'photo_out'=>$photo,'status'=>'pending']);
     \App\Support\StaffAlerts::role('cvu_head','Community service attendance ready to verify','/workspace/community#attendance-verification');
    }
-  });return back()->with('success',$r->action==='in'?'Time in recorded.':'Time out recorded. Hours are awaiting staff verification.');
+  });
+  $message=$r->action==='in'?'Time in recorded.':'Time out recorded. Hours are awaiting staff verification.';
+  if($r->routeIs('mobile.cvu.*'))return response()->json(['message'=>$message]);
+  return back()->with('success',$message);
  }
  public function event(Request $r,Event $event){
   if($event->type==='seminar'&&$r->input('action')==='join')return redirect('/apply/seminar?event='.$event->id);
@@ -187,7 +191,9 @@ class PortalController extends Controller {
    $this->requireCondition($photo,422,'The evidence photo could not be saved. Please try again.');
    $a->update(['photo_out'=>$photo,'reflection'=>$r->explanation,'status'=>'pending']);
    \App\Support\StaffAlerts::role('cvu_head','Community service evidence resubmitted','/workspace/community#attendance-verification','resubmitted');
-  });return back()->with('success','Evidence resubmitted for verification.');
+  });
+  if($r->routeIs('mobile.cvu.*'))return response()->json(['message'=>'Evidence resubmitted for verification.']);
+  return back()->with('success','Evidence resubmitted for verification.');
  }
 }
 

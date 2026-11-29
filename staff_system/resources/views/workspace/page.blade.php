@@ -6,6 +6,8 @@
  @include('workspace.cvu-dashboard')
 @elseif($role === 'cvu_head' && in_array($page, ['complaints', 'lost-found', 'readmission', 'id-replacement'], true))
  @include('workspace.cvu-request-list')
+@elseif($page === 'community')
+ @include('workspace.community')
 @elseif($role === 'sfu_head' && $page === 'dashboard')
  @include('workspace.sfu-dashboard')
 @elseif($role === 'sfu_head' && $page === 'applications')
@@ -50,8 +52,6 @@
  <div class="panel"><h2>Report Preview</h2><p class="muted">Compile activity for a selected period. Submission preserves a snapshot and version history.</p><div class="table-wrap"><table><thead><tr><th>Service</th><th>Approved</th><th>Pending at Period End</th></tr></thead><tbody>@foreach(config('portal.office.'.$role,[]) as $kind)<tr><td>{{App\Models\ServiceRequest::kinds()[$kind]}}</td><td>{{App\Models\ServiceRequest::where('kind',$kind)->where('status','approved')->count()}}</td><td>{{App\Models\ServiceRequest::where('kind',$kind)->whereIn('status',['pending','in_review','unit_approved','awaiting_admin'])->count()}}</td></tr>@endforeach</tbody></table></div></div>
 @elseif($page==='history')
  <div class="panel"><h2>{{$role==='admin'?'Decision History':'Submission History'}}</h2><div class="table-wrap"><table><thead><tr><th>Report / Transaction</th><th>Action</th><th>Action Date</th><th>Feedback</th></tr></thead><tbody>@forelse($audit as $entry)<tr><td>{{$entry->subject}}</td><td>{{ucwords(str_replace(['.','_'],' ',$entry->action))}}</td><td>{{\Carbon\Carbon::parse($entry->created_at)->format('M j, Y g:i A')}}</td><td>{{$entry->details}}</td></tr>@empty<tr><td colspan="4" class="empty">No review history.</td></tr>@endforelse</tbody></table></div></div>
-@elseif($page==='community')
- @include('workspace.community')
 @elseif(in_array($page,['events','seminars']))
  @include('workspace.events')
 @elseif($page==='clearance')
