@@ -179,19 +179,6 @@ sfuValidationButton?.addEventListener('click', () => {
     document.querySelector('#sfu-validate textarea').value = document.querySelector('#sfu-remarks').value;
 });
 
-const sfuSettings = document.querySelector('[data-sfu-settings]');
-if (sfuSettings) {
-    const status = sfuSettings.querySelector('[data-sfu-settings-status]');
-    const text = status.querySelector('span');
-    const initialText = text.textContent;
-    const initialValues = new URLSearchParams(new FormData(sfuSettings)).toString();
-    sfuSettings.addEventListener('input', () => {
-        const changed = new URLSearchParams(new FormData(sfuSettings)).toString() !== initialValues;
-        status.toggleAttribute('data-unsaved', changed);
-        text.textContent = changed ? 'Unsaved changes' : initialText;
-    });
-}
-
 const scholarForm = document.querySelector('#add-scholar form');
 if (scholarForm) {
     const fileInputs = [...scholarForm.querySelectorAll('input[type="file"]')];

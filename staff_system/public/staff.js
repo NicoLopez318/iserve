@@ -20,14 +20,46 @@ document.querySelectorAll('[data-verify]').forEach(button=>button.addEventListen
 document.querySelectorAll('[data-submit-on-change]').forEach(control => {
     control.addEventListener('change', () => control.form.requestSubmit());
 });
+const unitSettings = document.querySelector('[data-unit-settings]');
+if (unitSettings) {
+    const status = unitSettings.querySelector('[data-unit-settings-status]');
+    const text = status.querySelector('span');
+    const initialText = text.textContent;
+    const rejected = status.hasAttribute('data-unsaved');
+    const formValues = () => new URLSearchParams(new FormData(unitSettings)).toString();
+    const initialValues = formValues();
+
+    unitSettings.addEventListener('input', () => {
+        const changed = formValues() !== initialValues;
+        status.toggleAttribute('data-unsaved', changed || rejected);
+        text.textContent = changed ? 'Unsaved changes' : initialText;
+    });
+}
+document.querySelector('[data-report-proceed]')?.addEventListener('click', event => {
+    const form = event.currentTarget.form;
+    for (const name of ['date_from', 'date_to', 'summary']) {
+        if (form.elements.namedItem(name).reportValidity()) continue;
+        event.stopPropagation();
+        break;
+    }
+});
+const reportAttachment = document.querySelector('[data-report-attachment]');
+reportAttachment?.querySelector('input').addEventListener('change', event => {
+    const files = Array.from(event.currentTarget.files);
+    const size = files.reduce((total, file) => total + file.size, 0);
+    reportAttachment.querySelector('[data-attachment-name]').textContent =
+        files.length > 1 ? `${files.length} files selected` : files[0]?.name ?? 'Attach';
+    reportAttachment.querySelector('[data-attachment-size]').textContent =
+        `(${Math.ceil(size / 1024).toLocaleString()} KB)`;
+});
 
 document.querySelectorAll('dialog[data-auto-open]').forEach(dialog => {
     if (typeof dialog.showModal !== 'function') return;
     dialog.removeAttribute('open');
     dialog.showModal();
 });
-document.querySelectorAll('dialog form').forEach(form=>{const field=document.createElement('input');field.type='hidden';field.name='_dialog';field.value=form.closest('dialog').id;form.append(field);});
-const restore=document.getElementById('form-restore');if(restore){const state=JSON.parse(restore.textContent);const dialog=document.getElementById(state.dialog);if(dialog){for(const form of dialog.querySelectorAll('form'))for(const [name,value]of Object.entries(state.fields)){const field=form.elements.namedItem(name);if(field&&field.type!=='file'&&field.type!=='password'){if(field.type==='checkbox')field.checked=Boolean(value);else field.value=value??'';}}if(!dialog.open)dialog.showModal();}}
+document.querySelectorAll('dialog form:not([data-server-restored])').forEach(form=>{const field=document.createElement('input');field.type='hidden';field.name='_dialog';field.value=form.closest('dialog').id;form.append(field);});
+const restore=document.getElementById('form-restore');if(restore){const state=JSON.parse(restore.textContent);const dialog=document.getElementById(state.dialog);if(dialog){for(const form of dialog.querySelectorAll('form:not([data-server-restored])'))for(const [name,value]of Object.entries(state.fields)){const field=form.elements.namedItem(name);if(field&&field.type!=='file'&&field.type!=='password'){if(field.type==='checkbox')field.checked=Boolean(value);else field.value=value??'';}}if(!dialog.open)dialog.showModal();}}
 const communityServiceSeverity = document.querySelector('[data-community-hours]');
 if (communityServiceSeverity) {
     const form = communityServiceSeverity.form;
@@ -37,13 +69,72 @@ if (communityServiceSeverity) {
         const { minHours, maxHours } = communityServiceSeverity.selectedOptions[0]?.dataset ?? {};
         hours.min = minHours ?? '1';
         hours.max = maxHours ?? '500';
-        hint.textContent = `Enter ${hours.min} to ${hours.max} hours.`;
+        hint.textContent = communityServiceSeverity.value ? `Enter ${hours.min} to ${hours.max} hours.` : '';
     };
     communityServiceSeverity.addEventListener('change', updateHourRange);
     form.closest('dialog').addEventListener('toggle', updateHourRange);
     updateHourRange();
 }
-document.querySelectorAll('form').forEach(form=>form.addEventListener('submit',event=>{if(form.dataset.submitting==='true'){event.preventDefault();return;}form.dataset.submitting='true';setTimeout(()=>{form.setAttribute('aria-busy','true');form.querySelectorAll('button[type="submit"],button:not([type])').forEach(button=>{button.disabled=true;});},0);}));
+const assignmentForm = document.querySelector('[data-assignment-form]');
+if (assignmentForm) {
+    const number = assignmentForm.elements.student_number;
+    const find = assignmentForm.querySelector('[data-assignment-find]');
+    const result = assignmentForm.querySelector('[data-assignment-match]');
+    const status = assignmentForm.querySelector('[role="status"]');
+    const attachment = assignmentForm.elements.supporting_record;
+    const filename = assignmentForm.querySelector('[data-assignment-file]');
+    const savedFilename = filename.textContent;
+
+    number.addEventListener('input', () => {
+        result.hidden = true;
+        status.textContent = '';
+    });
+    number.addEventListener('keydown', event => {
+        if (event.key !== 'Enter') return;
+        event.preventDefault();
+        find.click();
+    });
+    find.addEventListener('click', async () => {
+        const studentNumber = number.value.trim();
+        if (!studentNumber) {
+            number.reportValidity();
+            return;
+        }
+        const url = new URL(find.dataset.assignmentFind);
+        url.searchParams.set('student_number', studentNumber);
+        find.disabled = true;
+        result.hidden = true;
+        status.textContent = 'Looking up student…';
+        try {
+            const response = await fetch(url, { headers: { Accept: 'application/json' } });
+            const student = await response.json();
+            if (studentNumber !== number.value.trim()) return;
+            if (!response.ok) {
+                status.textContent = response.status === 404 ? 'No student matches that ID.' : 'Unable to look up the student. Try again.';
+                return;
+            }
+            result.querySelector('[data-student-name]').textContent = student.name;
+            result.querySelector('[data-student-info]').textContent = [student.course, student.year_level].filter(Boolean).join(' · ');
+            result.hidden = false;
+            status.textContent = 'Student matched.';
+        } catch {
+            if (studentNumber === number.value.trim()) status.textContent = 'Unable to look up the student. Try again.';
+        } finally {
+            find.disabled = false;
+        }
+    });
+    attachment.addEventListener('change', () => {
+        filename.textContent = attachment.files[0]?.name ?? savedFilename;
+    });
+}
+document.querySelectorAll('[data-seminar-material]').forEach(upload => {
+    const input = upload.querySelector('input');
+    const filename = upload.querySelector('[data-seminar-filename]');
+    input.addEventListener('change', () => {
+        filename.textContent = input.files[0]?.name ?? '';
+    });
+});
+document.querySelectorAll('form').forEach(form=>form.addEventListener('submit',event=>{if(event.submitter?.formTarget==='_blank')return;if(form.dataset.submitting==='true'){event.preventDefault();return;}form.dataset.submitting='true';setTimeout(()=>{form.setAttribute('aria-busy','true');form.querySelectorAll('button[type="submit"],button:not([type])').forEach(button=>{button.disabled=true;});},0);}));
 window.addEventListener('pageshow',()=>document.querySelectorAll('form[aria-busy]').forEach(form=>{delete form.dataset.submitting;form.removeAttribute('aria-busy');form.querySelectorAll('button').forEach(button=>button.disabled=false);}));
 
 const venueRemovalDialog = document.getElementById('venue-removal');

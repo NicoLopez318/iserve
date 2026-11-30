@@ -58,10 +58,19 @@ class CvuFlowController extends Controller {
     return $request;
    });
   }catch(\Throwable $e){if($path)Storage::delete($path);throw $e;}
-  \App\Support\StaffAlerts::role('cvu_head','New '.$kind.' request: '.$q->ticket,'/workspace/request/'.$q->id);
+  \App\Support\StaffAlerts::role('cvu_head','New '.$kind.' request: '.$q->ticket,'/workspace/request/'.$q->id,$kind==='clearance'?'clearance_appointments':'submissions');
   return redirect('/cvu/submitted/'.$q->id);
  }
  public function submitted(Request $r,ServiceRequest $serviceRequest){abort_unless($serviceRequest->user_id===$r->user()->id,403);return view('cvu.success',['q'=>$serviceRequest]);}
+ public function seminarMaterial(Request $request, Event $event)
+ {
+  $this->student($request);
+  $file=$event->metadata['material']??[];
+  $disk=Storage::disk('local');
+  abort_unless($event->type==='seminar'&&in_array($event->status,['published','completed'],true)
+   &&isset($file['path'],$file['name'])&&$disk->exists($file['path']),404);
+  return $disk->download($file['path'],$file['name'],['X-Content-Type-Options'=>'nosniff']);
+ }
  public function community(Request $r){
   $u=$this->student($r);
   $a=$u->assignments()->whereIn('status',['active','completed'])->orderByRaw("CASE WHEN status = 'active' THEN 0 ELSE 1 END")->latest('id')->first();

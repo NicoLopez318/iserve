@@ -3,7 +3,15 @@
     $preferences = $account->preferences ?? [];
     $alerts = $preferences['alerts'] ?? [];
     $isSlu = $account->role === 'slu_head';
-    $notificationOptions = $isSlu ? [
+    $isCvu = $account->role === 'cvu_head';
+    $notificationOptions = $isCvu ? [
+        'submissions' => 'New Requests',
+        'community_service_updates' => 'Community Service updates',
+        'report_acknowledged' => 'Report acknowledged by Admin',
+        'email' => 'Email Notifications',
+        'report_feedback' => 'Report Feedback',
+        'clearance_appointments' => 'Clearance appointments',
+    ] : ($isSlu ? [
         'proposals' => 'New Organization Proposals',
         'event_updates' => 'Event & Attendance Updates',
         'organization_reports' => 'Organization Report Submissions',
@@ -14,13 +22,13 @@
         'feedback' => 'Admin action completed',
         'report_returned' => 'Report returned by Assistant',
         'report_acknowledged' => 'Report acknowledged by Admin',
-    ];
+    ]);
     $lastLogin = $audit->first();
     $loginFormat = (($preferences['date_format'] ?? '') === 'dd/mm/yyyy' ? 'd/m/Y' : 'm/d/Y')
         .' · '.(($preferences['time_format'] ?? '') === '24' ? 'H:i' : 'g:i A');
 @endphp
 
-<form @class(['sfu-settings-form', 'slu-settings-form' => $isSlu]) method="post" action="/workspace/settings" data-sfu-settings>
+<form @class(['sfu-settings-form', 'slu-settings-form' => $isSlu, 'cvu-settings-form' => $isCvu]) method="post" action="/workspace/settings" data-unit-settings>
     @csrf
     <div class="sfu-settings-grid">
         <section class="sfu-panel sfu-settings-panel" aria-labelledby="sfu-account-title">
@@ -29,7 +37,7 @@
                 <div class="sfu-settings-avatar"><img src="/staff-assets/21-5331.svg" alt=""></div>
                 <div class="sfu-account-info">
                     <strong>{{ $account->name }}</strong>
-                    <p>{{ $isSlu ? 'Student Leadership Unit Head' : 'Scholarships & Financial Unit Head' }}</p>
+                    <p>{{ match($account->role) { 'cvu_head' => 'Character & Values Unit Head', 'slu_head' => 'Student Leadership Unit Head', default => 'Scholarships & Financial Unit Head' } }}</p>
                     <a href="mailto:{{ $account->email }}"><img src="/staff-assets/21-5332.svg" alt="">{{ $account->email }}</a>
                 </div>
             </div>
@@ -61,22 +69,35 @@
             <h2 id="sfu-alerts-title">Notifications</h2>
             <div class="sfu-settings-notifications">
                 @foreach($notificationOptions as $key => $label)
+                    @if($key === 'email')
+                        @include('workspace.sfu-setting-toggle', ['label' => $label, 'name' => 'email', 'checked' => old('email', $preferences['email'] ?? false)])
+                    @else
                     @include('workspace.sfu-setting-toggle', [
                         'label' => $label, 'name' => 'alerts['.$key.']',
                         'checked' => old('alerts.'.$key, $alerts[$key] ?? match (true) {
                             $isSlu && in_array($key, ['proposals', 'event_updates', 'organization_reports'], true) => $alerts['submissions'] ?? true,
+                            in_array($key, ['community_service_updates', 'clearance_appointments'], true) => $alerts['submissions'] ?? true,
+                            $key === 'report_feedback' => $alerts['report_returned'] ?? $alerts['feedback'] ?? true,
                             str_starts_with($key, 'report_') => $alerts['feedback'] ?? true,
                             default => true,
                         }),
                     ])
+                    @endif
                 @endforeach
-                @include('workspace.sfu-setting-toggle', ['label' => 'Email Notifications', 'name' => 'email', 'checked' => old('email', $preferences['email'] ?? false)])
+                @unless($isCvu)
+                    @include('workspace.sfu-setting-toggle', ['label' => 'Email Notifications', 'name' => 'email', 'checked' => old('email', $preferences['email'] ?? false)])
+                @endunless
             </div>
             <details class="sfu-in-app-options">
-                <summary>{{ $isSlu ? 'Other notification settings' : 'In-app delivery' }}</summary>
+                <summary>{{ $isSlu || $isCvu ? 'Other notification settings' : 'In-app delivery' }}</summary>
                 @if($isSlu)
                     @include('workspace.sfu-setting-toggle', ['label' => 'Other new submissions', 'name' => 'alerts[submissions]', 'checked' => old('alerts.submissions', $alerts['submissions'] ?? true)])
+                @endif
+                @if($isSlu || $isCvu)
                     @include('workspace.sfu-setting-toggle', ['label' => 'Requirements resubmitted', 'name' => 'alerts[resubmitted]', 'checked' => old('alerts.resubmitted', $alerts['resubmitted'] ?? true)])
+                @endif
+                @if($isCvu)
+                    @include('workspace.sfu-setting-toggle', ['label' => 'Transaction feedback', 'name' => 'alerts[feedback]', 'checked' => old('alerts.feedback', $alerts['feedback'] ?? true)])
                 @endif
                 @include('workspace.sfu-setting-toggle', ['label' => 'In-app notifications', 'name' => 'in_app', 'checked' => old('in_app', $preferences['in_app'] ?? true)])
             </details>
@@ -94,7 +115,7 @@
     </div>
 
     <footer class="sfu-settings-footer">
-        <p class="sfu-settings-status" role="status" data-sfu-settings-status>
+        <p class="sfu-settings-status" role="status" data-unit-settings-status @if($errors->any()) data-unsaved @endif>
             <img src="/staff-assets/21-4770.svg" alt=""><span>{{ $errors->any() ? 'Changes were not saved' : 'All changes saved' }}</span>
         </p>
         <div class="sfu-settings-footer-actions">

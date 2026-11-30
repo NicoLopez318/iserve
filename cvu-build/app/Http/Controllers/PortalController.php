@@ -116,7 +116,7 @@ class PortalController extends Controller {
    $resubmitted=$j->exists&&$j->status==='rejected';
    $j->fill(['answer'=>$r->answer,'status'=>'pending'])->save();
    if($j->wasRecentlyCreated||$resubmitted){
-    \App\Support\StaffAlerts::role('cvu_head','Duty journal ready to review','/workspace/community#duty-journal',$resubmitted?'resubmitted':'submissions');
+    \App\Support\StaffAlerts::role('cvu_head','Duty journal ready to review','/workspace/community#duty-journal',$resubmitted?'community_service_resubmitted':'community_service_updates');
    }
   });
   if($r->routeIs('mobile.cvu.*'))return response()->json(['message'=>'Journal sent for review.']);
@@ -145,7 +145,7 @@ class PortalController extends Controller {
     $photo=$r->file('photo')->store('attendance');
     $this->requireCondition($photo,422,'The Time Out photo could not be saved. Please try again.');
     $open->update(['time_out'=>now(),'minutes'=>$mins,'photo_out'=>$photo,'status'=>'pending']);
-    \App\Support\StaffAlerts::role('cvu_head','Community service attendance ready to verify','/workspace/community#attendance-verification');
+    \App\Support\StaffAlerts::role('cvu_head','Community service attendance ready to verify','/workspace/community#attendance-verification','community_service_updates');
    }
   });
   $message=$r->action==='in'?'Time in recorded.':'Time out recorded. Hours are awaiting staff verification.';
@@ -190,7 +190,7 @@ class PortalController extends Controller {
    $photo=$r->file('photo')->store('attendance');
    $this->requireCondition($photo,422,'The evidence photo could not be saved. Please try again.');
    $a->update(['photo_out'=>$photo,'reflection'=>$r->explanation,'status'=>'pending']);
-   \App\Support\StaffAlerts::role('cvu_head','Community service evidence resubmitted','/workspace/community#attendance-verification','resubmitted');
+   \App\Support\StaffAlerts::role('cvu_head','Community service evidence resubmitted','/workspace/community#attendance-verification','community_service_resubmitted');
   });
   if($r->routeIs('mobile.cvu.*'))return response()->json(['message'=>'Evidence resubmitted for verification.']);
   return back()->with('success','Evidence resubmitted for verification.');

@@ -7,6 +7,18 @@ class Report extends Model
 
     protected function casts(): array { return ['snapshot' => 'array']; }
     public function user() { return $this->belongsTo(User::class); }
+    public function reviewer() { return $this->belongsTo(User::class, 'reviewed_by'); }
+
+    public function reportingPeriodLabel(): ?string
+    {
+        $from = $this->snapshot['date_from'] ?? null;
+        $to = $this->snapshot['date_to'] ?? null;
+        if (!$from || !$to) return null;
+
+        $start = \Carbon\CarbonImmutable::parse($from);
+        $end = \Carbon\CarbonImmutable::parse($to);
+        return $start->format($start->isSameYear($end) ? 'M j' : 'M j, Y').' – '.$end->format($start->isSameMonth($end) ? 'j, Y' : 'M j, Y');
+    }
 
     public static function reportingMonth(?string $from, ?string $to): ?string
     {

@@ -1,6 +1,7 @@
 @php
     $dialogId = 'assignment-'.$assignment->id;
     $student = $assignment->user;
+    $support = $community['support'][$assignment->id] ?? [];
     $studentInfo = array_filter([$student->student_id, $student->course, $student->year_level]);
     $references = $assignment->complaintReferences();
     $logs = $assignment->attendances->sortByDesc('time_in');
@@ -54,6 +55,12 @@
             </div>
             <div><dt>Source</dt><dd>{{ $references ? 'Complaint' : 'Manual' }}</dd></div>
         </dl>
+        @if(filled($support['decision'] ?? null))
+            <section class="cvu-assignment-section">
+                <h3>Decision / service requirement</h3>
+                <p class="text-body">{{ $support['decision'] }}</p>
+            </section>
+        @endif
         <section class="cvu-assignment-section" aria-labelledby="{{ $dialogId }}-progress">
             <h3 id="{{ $dialogId }}-progress">Progress</h3>
             <p>{{ round($verifiedMinutes / 60, 2) }} / {{ round($assignment->required_minutes / 60, 2) }} h verified</p>
@@ -80,6 +87,9 @@
                     @if($pendingLogs)<small class="cvu-assignment-pending">{{ $pendingLogs }} pending</small>@endif
                 </summary>
                 <div class="cvu-assignment-submission-body">
+                    @if(isset($support['name']))
+                        <article><a href="{{ route('staff.community.record', $assignment) }}">{{ $support['name'] }}</a></article>
+                    @endif
                     @forelse($logs as $log)
                         <article>
                             <strong>{{ $log->time_in?->format('M j, Y g:i A') ?? 'Undated service log' }}</strong>
@@ -96,7 +106,7 @@
                             </div>
                         </article>
                     @empty
-                        <p>No documentation submitted.</p>
+                        @unless(isset($support['name']))<p>No documentation submitted.</p>@endunless
                     @endforelse
                 </div>
             </details>

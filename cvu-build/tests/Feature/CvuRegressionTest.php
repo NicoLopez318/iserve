@@ -211,6 +211,17 @@ class CvuRegressionTest extends TestCase {
   $this->actingAs($u)->post('/cvu/submit/seminar',[...$this->identity($u),'details'=>['event_id'=>$event->id]])->assertRedirect();
   $this->assertSame(1,Attendance::where('status','<>','cancelled')->count());
  }
+ public function test_seminar_material_is_available_to_students_after_publication():void {
+  Storage::fake('local');
+  Storage::disk('local')->put('seminar-materials/guide.pdf',"%PDF-1.4\n");
+  $event=$this->seminar(['status'=>'draft','metadata'=>['material'=>['path'=>'seminar-materials/guide.pdf','name'=>'guide.pdf']]]);
+  $route='/cvu/seminars/'.$event->id.'/material';
+  $this->actingAs($this->person())->get($route)->assertNotFound();
+  $event->update(['status'=>'published']);
+  $this->get('/apply/seminar')->assertOk()->assertSeeText('Download supporting material');
+  $this->get($route)->assertOk()->assertDownload('guide.pdf');
+ }
+
  public function test_seminar_deadline_eligibility_and_legacy_join_do_not_bypass_rules():void {
   $u=$this->person();$event=$this->seminar(['metadata'=>['deadline'=>now()->subDay()->toDateString()]]);$this->actingAs($u);
   $this->postJson('/cvu/submit/seminar',[...$this->identity($u),'details'=>['event_id'=>$event->id]])->assertUnprocessable()->assertJsonValidationErrors('details.event_id');

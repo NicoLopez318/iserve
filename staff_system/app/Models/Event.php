@@ -6,6 +6,8 @@ use Illuminate\Support\Facades\DB;
 
 class Event extends Model {
  private const VENUE_KEY_PREFIX='staff.event-venue.';
+ public const SEMINAR_CATEGORIES=['Character & Values','Community Service','Student Development','Other'];
+ public const SEMINAR_YEARS=['1st Year','2nd Year','3rd Year','4th Year'];
 
  protected $guarded=['id'];
  protected function casts():array{return ['starts_at'=>'datetime','ends_at'=>'datetime','metadata'=>'array'];}

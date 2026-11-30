@@ -8,6 +8,10 @@
  @include('workspace.cvu-request-list')
 @elseif($page === 'community')
  @include('workspace.community')
+@elseif($page === 'seminars')
+ @include('workspace.events')
+@elseif($page === 'clearance')
+ @include('workspace.cvu-clearance')
 @elseif($role === 'sfu_head' && $page === 'dashboard')
  @include('workspace.sfu-dashboard')
 @elseif($role === 'sfu_head' && $page === 'applications')
@@ -24,7 +28,9 @@
  @include('workspace.sfu-reports')
 @elseif($role === 'slu_head' && $page === 'reports')
  @include('workspace.slu-reports')
-@elseif(in_array($role, ['sfu_head', 'slu_head'], true) && $page === 'settings')
+@elseif($role === 'cvu_head' && $page === 'reports')
+ @include('workspace.cvu-reports')
+@elseif(in_array($role, ['cvu_head', 'sfu_head', 'slu_head'], true) && $page === 'settings')
  @include('workspace.unit-settings')
 @elseif($role === 'slu_head' && $page === 'dashboard')
  @include('workspace.slu-dashboard')
@@ -52,11 +58,8 @@
  <div class="panel"><h2>Report Preview</h2><p class="muted">Compile activity for a selected period. Submission preserves a snapshot and version history.</p><div class="table-wrap"><table><thead><tr><th>Service</th><th>Approved</th><th>Pending at Period End</th></tr></thead><tbody>@foreach(config('portal.office.'.$role,[]) as $kind)<tr><td>{{App\Models\ServiceRequest::kinds()[$kind]}}</td><td>{{App\Models\ServiceRequest::where('kind',$kind)->where('status','approved')->count()}}</td><td>{{App\Models\ServiceRequest::where('kind',$kind)->whereIn('status',['pending','in_review','unit_approved','awaiting_admin'])->count()}}</td></tr>@endforeach</tbody></table></div></div>
 @elseif($page==='history')
  <div class="panel"><h2>{{$role==='admin'?'Decision History':'Submission History'}}</h2><div class="table-wrap"><table><thead><tr><th>Report / Transaction</th><th>Action</th><th>Action Date</th><th>Feedback</th></tr></thead><tbody>@forelse($audit as $entry)<tr><td>{{$entry->subject}}</td><td>{{ucwords(str_replace(['.','_'],' ',$entry->action))}}</td><td>{{\Carbon\Carbon::parse($entry->created_at)->format('M j, Y g:i A')}}</td><td>{{$entry->details}}</td></tr>@empty<tr><td colspan="4" class="empty">No review history.</td></tr>@endforelse</tbody></table></div></div>
-@elseif(in_array($page,['events','seminars']))
+@elseif($page==='events')
  @include('workspace.events')
-@elseif($page==='clearance')
- @include('workspace.requests',['heading'=>'Appointment Requests'])
- <div class="panel"><div class="toolbar"><h2>Availability & Slots</h2><button data-dialog="availability">Add Available Date</button></div><div class="table-wrap"><table><thead><tr><th>Date</th><th>Time</th><th>Capacity</th><th>Booked</th><th>Status</th></tr></thead><tbody>@forelse($slots as $slot)<tr><td>{{$slot['date']}}</td><td>{{$slot['start']}} – {{$slot['end']}}</td><td>{{$slot['capacity']}}</td><td>{{App\Models\ServiceRequest::where('kind','clearance')->where('details->appointment_date',$slot['date'])->where('details->schedule',$slot['start'])->whereNotIn('status',['cancelled','rejected'])->count()}}</td><td>{{$slot['open']??false?'Open for booking':'Closed'}}</td></tr>@empty<tr><td colspan="5" class="empty">No office availability configured.</td></tr>@endforelse</tbody></table></div></div>
 @elseif($page==='organizations')
  @include('workspace.organizations')
 @elseif($page==='points')
@@ -80,11 +83,12 @@
 @php($cvuLostFoundReview = $role === 'cvu_head' && $page === 'lost-found' && isset(App\Models\ServiceRequest::LOST_FOUND_TYPES[$selectedRequest->kind]))
 @php($cvuReadmissionReview = $role === 'cvu_head' && $page === 'readmission' && $selectedRequest->kind === 'readmission')
 @php($cvuIdReplacementReview = $role === 'cvu_head' && $page === 'id-replacement' && $selectedRequest->kind === 'id-replacement')
+@php($cvuClearanceReview = $role === 'cvu_head' && $page === 'clearance' && $selectedRequest->kind === 'clearance')
 @php($readmissionInterview = $cvuReadmissionReview && request('panel') === 'interview' && $selectedRequest->reviewActions(auth()->user()))
 @php($cvuCaseReview = $cvuComplaintReview || $cvuLostFoundReview)
-@php($centerReview = $adminView || $scholarshipReview || $leadershipReview || $sluAchievementReview || $cvuReadmissionReview || $cvuIdReplacementReview)
+@php($centerReview = $adminView || $scholarshipReview || $leadershipReview || $sluAchievementReview || $cvuReadmissionReview || $cvuIdReplacementReview || $cvuClearanceReview)
 @php($closeReviewUrl=$role==='slu_head'&&$page==='organizations'?request()->fullUrlWithQuery(['tab'=>'membership','review'=>null,'report'=>null]):request()->fullUrlWithoutQuery(['review','report','panel']))
-<dialog id="transaction-review" @class(['drawer review-drawer' => !$centerReview, 'slu-membership-dialog' => $membershipReview, 'slu-proposal-dialog' => $sluProposalReview, 'slu-achievement-dialog' => $sluAchievementReview, 'cvu-case-dialog' => $cvuCaseReview || $cvuReadmissionReview || $cvuIdReplacementReview, 'cvu-lost-found-dialog' => $cvuLostFoundReview, 'cvu-readmission-dialog' => $cvuReadmissionReview, 'cvu-readmission-interview-dialog' => $readmissionInterview, 'cvu-id-replacement-dialog' => $cvuIdReplacementReview])
+<dialog id="transaction-review" @class(['drawer review-drawer' => !$centerReview, 'slu-membership-dialog' => $membershipReview, 'slu-proposal-dialog' => $sluProposalReview, 'slu-achievement-dialog' => $sluAchievementReview, 'cvu-case-dialog' => $cvuCaseReview || $cvuReadmissionReview || $cvuIdReplacementReview || $cvuClearanceReview, 'cvu-lost-found-dialog' => $cvuLostFoundReview, 'cvu-readmission-dialog' => $cvuReadmissionReview, 'cvu-readmission-interview-dialog' => $readmissionInterview, 'cvu-id-replacement-dialog' => $cvuIdReplacementReview, 'cvu-clearance-dialog' => $cvuClearanceReview])
         open data-auto-open
         @if($membershipReview) aria-labelledby="slu-membership-review-title"
         @elseif($sluProposalReview) aria-labelledby="slu-proposal-review-title"
@@ -92,6 +96,7 @@
         @elseif($readmissionInterview) aria-labelledby="readmission-interview-title"
         @elseif($cvuReadmissionReview) aria-labelledby="cvu-readmission-review-title"
         @elseif($cvuIdReplacementReview) aria-labelledby="cvu-id-replacement-review-title"
+        @elseif($cvuClearanceReview) aria-labelledby="cvu-clearance-review-title"
         @elseif($cvuCaseReview) aria-labelledby="cvu-case-review-title"
         @else aria-label="Transaction details" @endif>
     <a class="close-dialog" href="{{ $closeReviewUrl }}" aria-label="Close">×</a>
@@ -99,17 +104,22 @@
         $readmissionInterview => 'workspace.readmission-interview',
         $cvuReadmissionReview => 'workspace.cvu-readmission-review',
         $cvuIdReplacementReview => 'workspace.cvu-id-replacement-review',
+        $cvuClearanceReview => 'workspace.cvu-clearance-review',
         $cvuCaseReview => 'workspace.cvu-case-review',
         default => 'workspace.review-panel',
     }, ['item'=>$selectedRequest,'history'=>$selectedHistory])
 </dialog>
 @endif
 @if($selectedReport)
+@if($role === 'cvu_head' && $page === 'reports')
+    @include('workspace.cvu-report-details',['item'=>$selectedReport,'history'=>$reportHistory])
+@else
 @php($sluReportReview = $role === 'slu_head' && $page === 'reports')
 <dialog id="report-review" @class(['slu-report-dialog'=>$sluReportReview,'drawer review-drawer'=>!$sluReportReview && !($role==='admin' && $selectedReport->status==='approved')])
         open data-auto-open @if($sluReportReview) aria-labelledby="slu-report-review-title" @else aria-label="Report details" @endif>
     <a class="close-dialog" href="{{ request()->fullUrlWithoutQuery(['review','report']) }}" aria-label="Close">×</a>
     @include($sluReportReview ? 'workspace.slu-report-review' : 'workspace.report-review-panel',['item'=>$selectedReport,'history'=>$reportHistory])
 </dialog>
+@endif
 @endif
 @endpush

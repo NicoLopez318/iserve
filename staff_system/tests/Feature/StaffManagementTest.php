@@ -223,6 +223,38 @@ class StaffManagementTest extends TestCase {
   $this->assertSame('Dark',$head->fresh()->preferences['theme']);
  }
 
+ public function test_cvu_settings_save_independent_sections_and_show_own_login_activity():void
+ {
+  $head=$this->actor('cvu_head');
+  $other=$this->actor('cvu_head');
+  $url='/workspace/settings';
+  foreach([$head,$other] as $actor){
+   DB::table('audit_logs')->insert(['user_id'=>$actor->id,'action'=>'account.login','subject'=>$actor->email,'created_at'=>'2026-09-01 08:14:00']);
+  }
+  $this->actingAs($head)->get($url)->assertOk()->assertSee('cvu-settings-form')
+   ->assertSeeTextInOrder(['Account','System Preferences','Notifications','Community Service updates','Clearance appointments','Data Backup & Security','Last login','View Login Activity'])
+   ->assertSeeText('09/01/2026 · 8:14 AM')->assertDontSee($other->email);
+  $defaults=['theme'=>'Dark','date_format'=>'dd/mm/yyyy','time_format'=>'24'];
+  $this->from($url)->post($url,$defaults+['save'=>'changes','email'=>0,'in_app'=>1,'two_factor'=>1,
+    'alerts'=>['submissions'=>1,'community_service_updates'=>0,'clearance_appointments'=>0,'report_feedback'=>0,'report_acknowledged'=>1]])
+   ->assertRedirect($url)->assertSessionHasNoErrors();
+  $this->post($url,['save'=>'defaults','theme'=>'Light','date_format'=>'dd/mm/yyyy','time_format'=>'24'])
+   ->assertRedirect($url)->assertSessionHasNoErrors();
+  $this->post($url,['save'=>'password','current_password'=>'TestingPassword123!','password'=>'ChangedCvuPassword123!',
+    'password_confirmation'=>'ChangedCvuPassword123!'])->assertRedirect($url)->assertSessionHasNoErrors();
+  $head->refresh();
+  $this->assertSame('Light',$head->preferences['theme']);
+  $this->assertSame(0,$head->preferences['alerts']['community_service_updates']);
+  $this->assertTrue((bool)$head->two_factor);
+  $this->assertTrue(\Illuminate\Support\Facades\Hash::check('ChangedCvuPassword123!',$head->password));
+  foreach(['report_feedback','report_acknowledged','clearance_appointments'] as $category){
+   \App\Support\StaffAlerts::account($head,$category,'/workspace/reports',$category);
+  }
+  $this->assertSame('report_acknowledged',$head->notifications()->sole()->data['title']);
+  $this->get($url)->assertOk()->assertSeeText('01/09/2026 · 08:14');
+  $this->get('/workspace/backup')->assertDownload();
+ }
+
  public function test_slu_settings_save_sections_and_track_verified_logins():void {
   $this->travelTo(\Illuminate\Support\Carbon::parse('2026-09-17 08:14'));
   $head=$this->actor('slu_head');
@@ -577,10 +609,14 @@ class StaffManagementTest extends TestCase {
    ->assertSeeText('Service Assignment')->assertSee('/workspace/complaints?review=')
    ->assertSeeText('Documentation')->assertSeeText('1 pending')->assertSee('href="#service-log-'.$log->id.'"',false);
   $newCases=$page.'?tab=new';
+  $complaintId=ServiceRequest::where('ticket','CMP-NEW')->value('id');
+  $linkedComplaintId=ServiceRequest::where('ticket','COM-LINKED')->value('id');
   $this->get($newCases)->assertOk()->assertSeeText('From Complaints')
    ->assertSeeTextInOrder(['Case Reference','Name','Student Number','Case','Action','CMP-NEW',$student->name,$student->student_id,'Bullying','Assign'])
-   ->assertSee('Complaint CMP-NEW&quot;',false)->assertDontSee('Complaint COM-LINKED&quot;',false)
+   ->assertSee('/workspace/community/add-student?complaint='.$complaintId)->assertDontSee('/workspace/community/add-student?complaint='.$linkedComplaintId)
    ->assertDontSee('id="attendance-verification"',false);
+  $this->get('/workspace/community/add-student?complaint='.$complaintId)->assertOk()
+   ->assertSee('value="Complaint CMP-NEW"',false)->assertSee('name="student_number"',false);
   $this->get($newCases.'&search=unmatched')->assertOk()->assertSeeText('No new cases match this view.');
   $this->from($newCases)->post('/workspace/assignments',[
    'user_id'=>$student->id,'offense'=>'Complaint CMP-NEW','severity'=>'Minor','department'=>'Library',
@@ -594,6 +630,349 @@ class StaffManagementTest extends TestCase {
   $this->assertStringContainsString('CV-LINKED',$csv);
   $this->assertStringNotContainsString('CV-MANUAL',$csv);
   $this->actingAs($this->actor('slu_head'))->get($page.'?export=1')->assertNotFound();
+ }
+
+ public function test_cvu_can_save_and_publish_a_seminar_draft_with_registration_settings():void
+ {
+  Storage::fake('local');
+  $head=$this->actor('cvu_head');
+  $student=$this->actor('student');
+  $page='/workspace/seminars';
+  $values=[
+   'seminar_form'=>'1','title'=>'Character and Values Workshop','description'=>'Facilitated discussion','venue'=>'University Auditorium',
+   'seminar_date'=>today()->addDays(3)->toDateString(),'start_time'=>'08:00','end_time'=>'10:00','capacity'=>'35',
+   'category'=>'Character & Values','deadline'=>today()->addDays(2)->toDateString(),'target_audience'=>'New students',
+   'attendance_requirement'=>'optional','course'=>$student->course,'year'=>'3rd Year',
+  ];
+  $this->actingAs($head)->get($page)->assertOk()->assertSeeText('Create & Publish')->assertSeeText('Eligible Year Levels');
+  $this->from($page)->post($page,[...$values,'end_time'=>'07:00','publication'=>'published'])
+   ->assertRedirect($page)->assertSessionHasErrors('end_time',null,'seminarForm')->assertSessionHasInput('_dialog','create-event');
+  $this->get($page)->assertOk()->assertSee('id="create-event" class="cvu-seminar-form-dialog"',false)->assertSee('data-auto-open');
+  $pdf=UploadedFile::fake()->createWithContent('handout.pdf',"%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n");
+  $this->post($page,$values+['publication'=>'draft','supporting_material'=>$pdf])->assertRedirect($page)->assertSessionHasNoErrors();
+  $draft=Event::sole();
+  $this->assertSame('draft',$draft->status);
+  $this->assertSame([$student->course],$draft->metadata['courses']);
+  $this->assertSame($values['deadline'],$draft->metadata['deadline']);
+  $this->assertSame('optional',$draft->metadata['attendance_requirement']);
+  Storage::disk('local')->assertExists($draft->metadata['material']['path']);
+  $edit='/workspace/event/'.$draft->id;
+  $this->get($page)->assertOk()->assertSeeText('Edit Seminar Draft')->assertSeeText('handout.pdf');
+  $this->post($edit,$values+['publication'=>'published'])->assertRedirect($page)->assertSessionHasNoErrors();
+  $draft->refresh();
+  $this->assertSame('published',$draft->status);
+  $this->assertSame('handout.pdf',$draft->metadata['material']['name']);
+  $this->get($page.'/'.$draft->id.'/material')->assertOk()->assertDownload('handout.pdf');
+ }
+
+ public function test_cvu_reports_preview_exports_and_saves_follow_up_for_selected_period():void
+ {
+  $head=$this->actor('cvu_head');
+  $student=$this->actor('student');
+  $from='2026-09-01';
+  $assistant=$this->actor('assistant');
+  $to='2026-09-30';
+  ServiceRequest::create(['user_id'=>$student->id,'kind'=>'complaint','ticket'=>'CMP-REPORT','status'=>'approved',
+   'details'=>[],'created_at'=>'2026-09-03 10:00:00','updated_at'=>'2026-09-16 10:00:00','reviewed_at'=>'2026-09-16 10:00:00']);
+  ServiceRequest::create(['user_id'=>$student->id,'kind'=>'complaint','ticket'=>'CMP-OUTSIDE','status'=>'approved',
+   'details'=>[],'created_at'=>'2026-09-29 10:00:00','updated_at'=>'2026-10-16 10:00:00','reviewed_at'=>'2026-10-16 10:00:00']);
+  ServiceRequest::create(['user_id'=>$student->id,'kind'=>'lost','ticket'=>'LOS-REPORT','status'=>'approved',
+   'details'=>[],'created_at'=>'2026-09-01 10:00:00','updated_at'=>'2026-09-05 10:00:00','reviewed_at'=>'2026-09-05 10:00:00']);
+  DB::table('audit_logs')->insert(['user_id'=>$head->id,'subject'=>'LOS-REPORT','action'=>'request.release','created_at'=>'2026-09-06 10:00:00']);
+  $page='/workspace/reports';
+  $dates=['date_from'=>$from,'date_to'=>$to];
+  $preview=$page.'?'.http_build_query($dates);
+  $values=$dates+['summary'=>'The unit resolved one case during the period.','unit_note'=>'Follow up on remaining records.',
+   'submission_message'=>'Please review the September activity figures.'];
+  $export=$page.'/cvu-preview';
+  $this->actingAs($this->actor('slu_head'))->post($export.'/csv',$values)->assertForbidden();
+  $this->actingAs($head)->from($page)->post($export.'/preview',$values)
+   ->assertRedirect($preview)->assertSessionHasInput('summary',$values['summary']);
+  $this->get($preview)->assertOk()->assertSeeText('1 case resolved')->assertSeeText('1 item released')
+   ->assertSeeText('1 request pending')->assertSeeText('Proceed Submission')->assertSeeText($values['unit_note'])
+   ->assertSeeTextInOrder(['Submission Details','Report ID','Report Title','Prepared by','Optional Message','Attach Supporting File','Save Draft','Submit Report'])
+   ->assertSee('September 2026 - Overall Unit Report')->assertSee($values['submission_message']);
+  $csv=$this->post($export.'/csv',$values)->assertOk()->assertDownload('cvu-report-'.$from.'-to-'.$to.'.csv')->streamedContent();
+  $this->assertStringContainsString('1 item released',$csv);
+  $this->assertStringContainsString($values['unit_note'],$csv);
+  $this->assertStringNotContainsString($values['submission_message'],$csv);
+  $this->assertStringNotContainsString('CMP-REPORT',$csv);
+  $this->post($export.'/print',$values)->assertOk()->assertSeeText('Print / Save PDF')->assertSeeText($values['summary']);
+  $this->assertSame(0,Report::count());
+  $this->post($page,$values+['title'=>'September CVU Report','semester'=>'1st Semester','academic_year'=>'2026-2027','draft'=>1])
+   ->assertRedirect()->assertSessionHasNoErrors();
+  $report=Report::sole();
+  $this->assertSame('draft',$report->status);
+  $this->assertSame($values['unit_note'],$report->snapshot['unit_note']);
+  $this->assertSame($values['submission_message'],$report->snapshot['submission_message']);
+  $this->assertSame(0,$assistant->notifications()->count());
+  $this->assertSame(1,$report->snapshot['activity'][1]['completed']);
+  $this->get($page.'?tab=history')->assertOk()->assertSeeText('September CVU Report')->assertSeeText('Draft');
+  $detail='/workspace/report/'.$report->id;
+  $this->from($detail)->post($detail,['status'=>'pending','summary'=>$values['summary']])
+   ->assertRedirect($detail)->assertSessionHasNoErrors();
+  $this->assertSame('pending',$report->fresh()->status);
+  $this->assertSame($values['submission_message'],$assistant->notifications()->sole()->data['message']);
+  $this->actingAs($assistant)->get($detail)->assertOk()->assertSeeText($values['submission_message']);
+  $savedExport=$detail.'/cvu-export/';
+  $this->get($savedExport.'csv')->assertForbidden();
+
+  $older=Report::create(['user_id'=>$head->id,'title'=>'Legacy August Report','academic_year'=>'2025-2026',
+   'semester'=>'Summer','summary'=>'This is the saved summary from the legacy report.','status'=>'approved',
+   'snapshot'=>['activity'=>[['service'=>'Seminars Held','completed'=>3,'pending'=>1]]]]);
+  $history=$page.'?tab=history';
+  $this->actingAs($head)->get($history.'&period=term%3A1st+Semester%3A2026-2027&status=pending')
+   ->assertOk()->assertSeeTextInOrder(['Submitted reports','Report title','Report ID','Period','Submitted','Status','Action'])
+   ->assertSeeText('September CVU Report')->assertDontSeeText($older->title);
+  $this->get($history.'&history_report='.$older->id)->assertOk()->assertSeeText($older->summary)
+   ->assertDontSeeText($values['unit_note'])->assertSee('/workspace/report/'.$older->id.'/cvu-export/csv');
+  $this->get($savedExport.'print')->assertOk()->assertSeeText($values['unit_note'])->assertSeeText('1 item released');
+  $legacyCsv=$this->get('/workspace/report/'.$older->id.'/cvu-export/csv')->assertOk()->streamedContent();
+  $this->assertStringContainsString('3 completed',$legacyCsv);
+  $this->assertStringContainsString($older->summary,$legacyCsv);
+
+  Storage::fake('local');
+  Storage::disk('local')->put('staff-reports/september.pdf','Supporting material');
+  $report->refresh();
+  $report->update(['snapshot'=>[...$report->snapshot,'files'=>[['path'=>'staff-reports/september.pdf','name'=>'september.pdf']]]]);
+  $feedback='Separate verified service hours from pending logs.';
+  $this->actingAs($assistant)->post($detail,['status'=>'needs_revision','review_note'=>$feedback])->assertRedirect()->assertSessionHasNoErrors();
+  $view=$history.'&history_report='.$report->id.'&report='.$report->id;
+  $this->actingAs($head)->get($history)->assertOk()->assertSee('report='.$report->id);
+  $this->get($view)->assertOk()->assertSee('class="cvu-report-details"',false)
+   ->assertSeeTextInOrder(['Submission Details',$report->title,'Report ID','Reporting Period','Submitted by','Recipient','Reviewer feedback',
+    $feedback,$assistant->name,'Attached report files','september.pdf','Submission timeline','Submitted to Assistant','Returned for revision','Revise Report','Download PDF'])
+   ->assertSee($detail.'#report-edit');
+  $this->get($detail.'/file/0')->assertDownload('september.pdf');
+  $this->get($detail)->assertOk()->assertSee('id="report-edit"',false);
+ }
+
+ public function test_cvu_clearance_review_confirms_reschedules_and_requires_unit_checks():void
+ {
+  $head=$this->actor('cvu_head');
+  $student=$this->actor('student');
+  $date=today()->addDays(2)->toDateString();
+  $newDate=today()->addDays(3)->toDateString();
+  $item=$student->requests()->create(['ticket'=>'CLR-REVIEW','kind'=>'clearance','status'=>'pending',
+   'details'=>['appointment_date'=>$date,'schedule'=>'10:00','appointment_status'=>'pending']]);
+  $page='/workspace/clearance?review='.$item->id;
+  $reschedule=$page.'&panel=reschedule';
+  $appointment='/workspace/clearance/'.$item->id.'/appointment';
+  $decision='/staff/requests/'.$item->id;
+  $this->actingAs($this->actor('slu_head'))->post($appointment,['action'=>'confirm'])->assertForbidden();
+  $this->actingAs($head)->get($page)->assertOk()->assertSeeText('Selected Item Details')->assertSeeText('Confirm Appointment')
+   ->assertSeeText('UCU Hymn requirement completed')->assertSeeText('Check Pending Community Service');
+  $this->from($page)->post($appointment,['action'=>'confirm'])->assertRedirect($page)->assertSessionHasNoErrors();
+  $this->post($appointment,['action'=>'confirm'])->assertRedirect($page);
+  $this->assertSame(1,$student->notifications()->count());
+  $this->assertSame('confirmed',$item->fresh()->details['appointment_status']);
+  $this->assertSame('pending',$item->fresh()->status);
+  $this->post('/workspace/slots',['date'=>$newDate,'start'=>'11:00','end'=>'12:00','capacity'=>1,'open'=>1])
+   ->assertRedirect()->assertSessionHasNoErrors();
+  $this->get($reschedule)->assertOk()->assertSeeText('Save New Appointment')->assertSee($newDate.' 11:00');
+  $this->from($reschedule)->post($appointment,['action'=>'reschedule','slot'=>$newDate.' 13:00'])
+   ->assertRedirect($reschedule)->assertSessionHasErrors(['workflow'=>'Choose an open future appointment.']);
+  $this->post($appointment,['action'=>'reschedule','slot'=>$newDate.' 11:00'])->assertRedirect($reschedule)->assertSessionHasNoErrors();
+  $this->assertSame($newDate.' 11:00',$item->fresh()->details['appointment_slot']);
+  $this->assertSame(2,$student->notifications()->count());
+  $values=['status'=>'unit_approved','review_note'=>'Appointment requirements checked.'];
+  $this->from($page)->post($decision,$values)->assertSessionHasErrors(['workflow'=>'Verify the student identity before clearing.']);
+  $this->post($decision,$values+['identity_verified'=>1])->assertSessionHasErrors(['workflow'=>'Confirm the UCU Hymn requirement before clearing.']);
+  $this->post($decision,$values+['identity_verified'=>1,'hymn_completed'=>1])->assertRedirect($page)->assertSessionHasNoErrors();
+  $this->assertSame('unit_approved',$item->fresh()->status);
+  $this->get('/workspace/request/'.$item->id.'/slip')->assertForbidden();
+ }
+
+ public function test_cvu_clearance_filters_confirms_appointments_and_keeps_availability_accessible():void
+ {
+  $head=$this->actor('cvu_head');
+  $student=$this->actor('student');
+  $date=today()->addDays(2)->toDateString();
+  $later=today()->addDays(3)->toDateString();
+  $page='/workspace/clearance';
+  $make=fn($ticket,$status,$appointmentDate,$details=[])=>ServiceRequest::create([
+   'kind'=>'clearance','user_id'=>$student->id,'ticket'=>$ticket,'status'=>$status,
+   'details'=>$details+['appointment_date'=>$appointmentDate,'schedule'=>'10:00'],
+  ]);
+  $pending=$make('CLR-MATCH','pending',$date);
+  $outside=$make('CLR-OTHER','pending',$later);
+  $approved=$make('CLR-FINISHED','approved',$date);
+  $archived=$make('CLR-ARCHIVED','pending',$date,['archived'=>true]);
+  $past=$make('CLR-OLD','pending',today()->subDay()->toDateString());
+  $this->actingAs($this->actor('slu_head'))->post($page.'/confirm',['appointment_date'=>$date])->assertForbidden();
+  $this->actingAs($head)->get($page.'?appointment_date='.$date)->assertOk()->assertSeeText('Appointment Request')
+   ->assertSeeText('Confirm All')->assertSeeText('10:00 AM')->assertSeeText('Completed')->assertDontSeeText('CLR-OTHER');
+  $this->get($page.'?appointment_status=completed')->assertOk()->assertSeeText('CLR-FINISHED')->assertDontSeeText('CLR-MATCH');
+  $this->get($page.'?search=CLR-MATCH&review='.$pending->id)->assertOk()
+   ->assertSeeText('Check Pending Community Service')->assertDontSeeText('CLR-OTHER');
+  $this->post($page.'/confirm',['appointment_date'=>$date])->assertRedirect($page.'?appointment_date='.$date)
+   ->assertSessionHas('success','1 appointment confirmed.');
+  $this->assertSame('confirmed',$pending->fresh()->details['appointment_status']);
+  $this->assertSame('pending',$pending->fresh()->status);
+  $this->assertSame('approved',$approved->fresh()->status);
+  foreach([$outside,$archived,$past] as $unchanged)$this->assertArrayNotHasKey('appointment_status',$unchanged->fresh()->details);
+  $this->post($page.'/confirm',['appointment_date'=>$date])->assertSessionHas('success','No pending future appointments matched the filters.');
+  $this->assertSame(1,$student->notifications()->count());
+  $this->get($page.'?appointment_status=confirmed')->assertOk()->assertSeeText('CLR-MATCH')->assertDontSeeText('CLR-OTHER');
+  $this->from($page.'?tab=availability')->post('/workspace/slots',['date'=>$date,'start'=>'10:00','end'=>'11:00','capacity'=>5,'open'=>1])
+   ->assertRedirect($page.'?tab=availability')->assertSessionHasNoErrors();
+  $this->get($page.'?tab=availability&appointment_date='.$date)->assertOk()->assertSeeText('Add Available Date')->assertSeeText('1 available');
+ }
+
+ public function test_cvu_clearance_availability_lists_and_manages_slots_for_one_day():void
+ {
+  $head=$this->actor('cvu_head');
+  $student=$this->actor('student');
+  $day=today()->addDays(2);
+  $date=$day->toDateString();
+  $next=$day->copy()->addDay()->toDateString();
+  $page='/workspace/clearance?tab=availability&appointment_date='.$date;
+  $slots=[
+   $date.' 09:00'=>['date'=>$date,'start'=>'09:00','end'=>'09:30','capacity'=>1,'open'=>true],
+   $date.' 09:30'=>['date'=>$date,'start'=>'09:30','end'=>'10:00','capacity'=>5,'open'=>true],
+   $date.' 11:00'=>['date'=>$date,'start'=>'11:00','end'=>'11:30','capacity'=>3,'open'=>false],
+   $next.' 08:00'=>['date'=>$next,'start'=>'08:00','end'=>'08:30','capacity'=>5,'open'=>true],
+  ];
+  DB::table('settings')->insert(['key'=>'staff.clearance-slots','value'=>json_encode($slots)]);
+  $appointment=$student->requests()->create(['kind'=>'clearance','ticket'=>'CLR-DATED','status'=>'pending',
+   'details'=>['appointment_date'=>$date,'schedule'=>'09:00','appointment_status'=>'pending']]);
+  $other=$student->requests()->create(['kind'=>'clearance','ticket'=>'CLR-LATER','status'=>'pending',
+   'details'=>['appointment_date'=>$next,'schedule'=>'08:00','appointment_status'=>'pending']]);
+  $this->actingAs($head)->get($page)->assertOk()->assertSeeText('Slots for '.$day->format('F j, Y'))
+   ->assertSeeText('1 available')->assertSeeText('Previous Day')->assertSeeText('Next Day')->assertSeeText('Full')
+   ->assertSeeText('Closed')->assertDontSeeText('8:00 AM – 8:30 AM')
+   ->assertSeeText('Edit slot')->assertSeeText('Booking Status')->assertSeeText('Optional internal note')
+   ->assertSee('<select name="open">',false);
+  $this->get($page.'&search=CLR-DATED')->assertOk()->assertSeeText('9:00 AM – 9:30 AM')->assertDontSeeText('9:30 AM – 10:00 AM');
+  $this->post('/workspace/clearance/confirm',['tab'=>'availability','appointment_date'=>$date,'search'=>'CLR-DATED'])
+   ->assertRedirect('/workspace/clearance?search=CLR-DATED&appointment_date='.$date.'&tab=availability');
+  $this->assertSame('confirmed',$appointment->fresh()->details['appointment_status']);
+  $this->assertSame('pending',$other->fresh()->details['appointment_status']);
+  $this->from($page)->post('/workspace/slots',['slot_key'=>$date.' 09:00','date'=>$date,'start'=>'08:00','end'=>'08:30','capacity'=>1,'open'=>1])
+   ->assertRedirect($page)->assertSessionHasErrors(['workflow'=>'The date and start time cannot change while the slot has bookings.']);
+  $this->post('/workspace/slots',['slot_key'=>$date.' 09:30','date'=>$date,'start'=>'10:00','end'=>'10:30','capacity'=>3,'open'=>1])
+   ->assertRedirect($page)->assertSessionHasNoErrors();
+  $this->get($page)->assertOk()->assertSeeText('10:00 AM – 10:30 AM');
+  $this->post('/workspace/slots',['slot_key'=>$date.' 10:00','date'=>$date,'start'=>'10:00','end'=>'10:30','capacity'=>3,
+   'open'=>'0','note'=>'Keep this slot reserved.','availability_form'=>1])->assertRedirect($page)->assertSessionHasNoErrors();
+  $edited=json_decode(DB::table('settings')->where('key','staff.clearance-slots')->value('value'),true)[$date.' 10:00'];
+  $this->assertFalse($edited['open']);
+  $this->assertSame('Keep this slot reserved.',$edited['note']);
+  $this->post('/workspace/clearance/close-day',['appointment_date'=>$date])->assertRedirect($page);
+  $saved=json_decode(DB::table('settings')->where('key','staff.clearance-slots')->value('value'),true);
+  $this->assertFalse($saved[$date.' 09:00']['open']);
+  $this->assertFalse($saved[$date.' 10:00']['open']);
+  $this->assertTrue($saved[$next.' 08:00']['open']);
+  $this->assertSame('confirmed',$appointment->fresh()->details['appointment_status']);
+  $this->get($page)->assertOk()->assertSeeText('0 available');
+  $this->actingAs($this->actor('slu_head'))->post('/workspace/clearance/close-day',['appointment_date'=>$next])->assertForbidden();
+ }
+
+ public function test_cvu_can_manage_notify_and_cancel_a_seminar():void
+ {
+  $head=$this->actor('cvu_head');
+  $student=$this->actor('student');
+  $cancelledStudent=$this->actor('student');
+  $seminar=Event::create([
+   'type'=>'seminar','status'=>'published','title'=>'Leadership Seminar','description'=>'Seminar description',
+   'starts_at'=>today()->addDays(3)->addHours(8),'ends_at'=>today()->addDays(3)->addHours(12),
+   'venue'=>'University Auditorium','capacity'=>3,'metadata'=>['category'=>'Character & Values'],
+  ]);
+  $registration=$seminar->attendances()->create(['user_id'=>$student->id,'status'=>'pending']);
+  $seminar->attendances()->create(['user_id'=>$cancelledStudent->id,'status'=>'cancelled']);
+  $request=$student->requests()->create(['ticket'=>'SEM-MANAGE','kind'=>'seminar','status'=>'pending','details'=>['event_id'=>$seminar->id]]);
+  $page='/workspace/seminars';
+  $action=$page.'/'.$seminar->id;
+  $this->actingAs($this->actor('slu_head'))->post($action.'/notify',['message'=>'Update'])->assertForbidden();
+  $this->post($action.'/cancel')->assertForbidden();
+  $this->actingAs($head)->get($page)->assertOk()->assertSeeText('Manage Seminar')->assertSeeText('1 Registered (33%)')
+   ->assertSeeText('Available Slots')->assertSeeText('Confirm Cancellation');
+  $this->from($page)->post('/workspace/event/'.$seminar->id,[
+   'title'=>$seminar->title,'description'=>$seminar->description,'venue'=>$seminar->venue,'capacity'=>3,'status'=>'published',
+   'starts_at'=>$seminar->starts_at->format('Y-m-d\TH:i'),'ends_at'=>$seminar->ends_at->format('Y-m-d\TH:i'),
+   'session'=>'Leadership and Values','facilitator'=>'Dr. Ana Cruz','deadline'=>today()->addDays(2)->toDateString(),
+   'target_audience'=>'Undergraduate students',
+  ])->assertRedirect($page)->assertSessionHasNoErrors();
+  $this->assertSame('Dr. Ana Cruz',$seminar->fresh()->metadata['facilitator']);
+  $this->assertSame('Character & Values',$seminar->fresh()->metadata['category']);
+  $this->post($action.'/notify',['message'=>'Bring your student ID.'])->assertRedirect($page)->assertSessionHasNoErrors();
+  $this->assertSame('Bring your student ID.',$student->notifications()->where('data->title','Seminar update: Leadership Seminar')->sole()->data['message']);
+  $this->assertSame(0,$cancelledStudent->notifications()->count());
+  $this->post($action.'/cancel')->assertRedirect($page)->assertSessionHasNoErrors();
+  $this->assertSame('cancelled',$seminar->fresh()->status);
+  $this->assertSame('cancelled',$registration->fresh()->status);
+  $this->assertSame('cancelled',$request->fresh()->status);
+  $this->post($action.'/cancel')->assertRedirect($page);
+  $this->assertSame(1,$student->notifications()->where('data->title','Leadership Seminar has been cancelled.')->count());
+ }
+
+ public function test_cvu_seminar_schedule_filters_rosters_and_verifies_attendance():void
+ {
+  $head=$this->actor('cvu_head');
+  $student=$this->actor('student');
+  $student->update(['name'=>'Roster Student','phone'=>'09123456789','course'=>'BSIT']);
+  $other=$this->actor('student');
+  $other->update(['name'=>'Other Roster Student','course'=>'BSBA']);
+  $values=['type'=>'seminar','description'=>'Character and values','venue'=>'University Auditorium','capacity'=>25];
+  $ongoing=Event::create($values+['title'=>'Character and Values','starts_at'=>now()->subHour(),'ends_at'=>now()->addHour(),'status'=>'published']);
+  $upcoming=Event::create($values+['title'=>'Upcoming Seminar','starts_at'=>now()->addDay(),'ends_at'=>now()->addDay()->addHour(),'status'=>'published']);
+  Event::create([...$values,'type'=>'leadership','title'=>'Unrelated Leadership Event','starts_at'=>now()->subHour(),'ends_at'=>now()->addHour(),'status'=>'published']);
+  $record=$ongoing->attendances()->create(['user_id'=>$student->id,'status'=>'pending']);
+  $upcoming->attendances()->create(['user_id'=>$other->id,'status'=>'pending']);
+  $page='/workspace/seminars';
+  $this->actingAs($head)->get($page)->assertOk()->assertSeeText('Seminar Schedule')->assertSeeText('Create Seminar')
+   ->assertSeeText('Ongoing seminar attendance')->assertSeeText('Roster Student')->assertSeeText('09123456789')
+   ->assertDontSeeText('Other Roster Student')->assertDontSeeText('Unrelated Leadership Event');
+  $this->get($page.'?seminar_status=upcoming')->assertOk()->assertSee('id="event-'.$upcoming->id.'-entry"',false)
+   ->assertDontSee('id="event-'.$ongoing->id.'-entry"',false);
+  $this->get($page.'?seminar_search=missing')->assertOk()->assertSeeText('No seminars match this view.');
+  $this->get($page.'?seminar='.$upcoming->id)->assertOk()->assertSeeText('Other Roster Student')->assertDontSeeText('09123456789');
+  $this->get($page.'?seminar='.$ongoing->id.'&course=BSBA')->assertOk()->assertSeeText('No participants match this view.');
+  $csv=$this->get($page.'?seminar='.$ongoing->id.'&participant_search='.urlencode($student->student_id).'&export_attendance=1')->assertOk()->streamedContent();
+  $this->assertStringContainsString('09123456789',$csv);
+  $this->assertStringNotContainsString('Other Roster Student',$csv);
+  $this->from($page.'?seminar='.$ongoing->id)->post('/staff/attendance/'.$record->id,[
+   'status'=>'approved','review_note'=>'Verified against the seminar sign-in sheet.',
+  ])->assertRedirect($page.'?seminar='.$ongoing->id)->assertSessionHasNoErrors();
+  $this->assertSame('approved',$record->fresh()->status);
+  $this->actingAs($this->actor('slu_head'))->get($page.'?seminar='.$ongoing->id.'&export_attendance=1')->assertNotFound();
+ }
+
+ public function test_cvu_assignment_form_finds_student_and_keeps_supporting_file_through_draft():void
+ {
+  Storage::fake('local');
+  $head=$this->actor('cvu_head');
+  $student=$this->actor('student');
+  $form='/workspace/community/add-student';
+  $lookup='/workspace/community/student?'.http_build_query(['student_number'=>$student->student_id]);
+  $this->actingAs($this->actor('slu_head'))->getJson($lookup)->assertForbidden();
+  $this->actingAs($head)->getJson($lookup)->assertOk()->assertJsonPath('name',$student->name);
+  $this->getJson('/workspace/community/student?student_number=missing')->assertNotFound();
+  $this->get('/workspace/community')->assertOk()->assertSee('/workspace/community/add-student');
+  $this->get($form)->assertOk()->assertSeeText('Student Information')->assertSeeText('Find Student')
+   ->assertSeeText('Violation and decision')->assertSeeText('Service assignment');
+  $values=[
+   'assignment_page'=>1,'student_number'=>$student->student_id,'offense'=>'Campus conduct','severity'=>'Minor',
+   'decision'=>'Assist with library inventory.','note'=>'Report to the front desk.',
+   'department'=>'Library','supervisor'=>'Unit Supervisor','required_hours'=>'2',
+   'start_date'=>today()->toDateString(),'target_date'=>today()->addWeek()->toDateString(),'duty_start'=>'08:00','duty_end'=>'12:00',
+  ];
+  $this->from($form)->post('/workspace/assignments',[...$values,'student_number'=>'missing'])->assertSessionHasErrors('student_number');
+  $file=UploadedFile::fake()->createWithContent('case-note.pdf',"%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n");
+  $saved=$this->post('/workspace/drafts/assignment',$values+['supporting_record'=>$file])->assertRedirect()->assertSessionHasNoErrors();
+  $this->assertSame(0,Assignment::count());
+  $draft=\App\Support\StaffDrafts::listing($head,'assignment')[0];
+  Storage::disk('local')->assertExists($draft['support']['path']);
+  $saved->assertRedirect($form.'?draft='.$draft['id']);
+  $this->get($form.'?draft='.$draft['id'])->assertOk()->assertSeeText('case-note.pdf')->assertSeeText('Student Matched');
+  $this->post('/workspace/assignments',$values+['draft_id'=>$draft['id']])->assertRedirect('/workspace/community')->assertSessionHasNoErrors();
+  $assignment=Assignment::sole();
+  $this->assertSame($student->id,$assignment->user_id);
+  $this->assertSame([],\App\Support\StaffDrafts::listing($head,'assignment'));
+  $this->get('/workspace/community')->assertOk()->assertSeeText('case-note.pdf')->assertSeeText('Assist with library inventory.');
+  $download='/workspace/assignment/'.$assignment->id.'/supporting-record';
+  $this->get($download)->assertOk()->assertDownload('case-note.pdf');
+  $this->actingAs($this->actor('slu_head'))->get($download)->assertForbidden();
  }
 
  public function test_cvu_can_assign_multiple_violations_and_verify_each_record_separately():void
@@ -646,7 +1025,7 @@ class StaffManagementTest extends TestCase {
   $this->post($policyUrl,[...$limits,'Minor'=>['min'=>'8','max'=>'4']])
    ->assertRedirect($page)->assertSessionHasErrors('Minor.max');
   $this->post($policyUrl,$limits)->assertRedirect($page)->assertSessionHasNoErrors();
-  $this->get($page)->assertOk()->assertSee('data-max-hours="8"',false)->assertSee('data-min-hours="12"',false);
+  $this->get($page.'/add-student')->assertOk()->assertSee('data-max-hours="8"',false)->assertSee('data-min-hours="12"',false);
 
   $major=[...$assignment,'user_id'=>$majorStudent->id,'severity'=>'Major'];
   $this->post('/workspace/assignments',[...$major,'required_hours'=>8])

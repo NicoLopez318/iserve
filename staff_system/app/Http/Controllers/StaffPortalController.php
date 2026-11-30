@@ -59,12 +59,53 @@ class StaffPortalController extends Controller
  private function saveMetadata(string $key,array $data):void{DB::table('settings')->updateOrInsert(['key'=>'staff.'.$key],['value'=>json_encode($data)]);}
  private function snapshot(Request $r,string $from,string $to):array{
   $start=$from.' 00:00:00';$end=$to.' 23:59:59';$rows=$this->scope($r)->whereBetween('created_at',[$start,$end])->get()->map(fn($q)=>['ticket'=>$q->ticket,'kind'=>$q->kind,'status'=>$q->status,'name'=>$q->user->name,'student_id'=>$q->user->student_id,'rate'=>$q->details['discount_rate']??0])->all();
-  $historical=$this->scope($r)->where('created_at','<=',$end)->get();$pending=[];
-  foreach($historical as $q){$event=DB::table('audit_logs')->where('subject',$q->ticket)->where('created_at','<=',$end)->whereIn('action',['request.in_review','request.needs_revision','request.unit_approved','request.awaiting_admin','request.approved','request.rejected','request.cancelled','request.resubmitted'])->latest('id')->first();$state=$event?str_replace('request.','',$event->action):($q->updated_at->lte(\Carbon\Carbon::parse($end))?$q->status:'pending');if($state==='resubmitted')$state='pending';if(in_array($state,['pending','in_review','needs_revision','unit_approved','awaiting_admin']))$pending[$q->kind]=($pending[$q->kind]??0)+1;}
+  return ['records'=>$rows,'activity'=>$this->reportActivity($r,$from,$to),'unit'=>$r->user()->role,'date_from'=>$from,'date_to'=>$to];
+ }
+ private function reportActivity(Request $r,string $from,string $to):array
+ {
+  $start=$from.' 00:00:00';$end=$to.' 23:59:59';
+  $scope=$this->scope($r);
+  $history=(clone $scope)->where('created_at','<=',$end)->without(['user','reviewer']);
+  $decisions=DB::table('audit_logs')->selectRaw('max(id)')->where('created_at','<=',$end)
+   ->whereIn('subject',(clone $history)->select('ticket')->toBase())
+   ->whereIn('action',['request.in_review','request.needs_revision','request.unit_approved','request.awaiting_admin','request.approved','request.rejected','request.cancelled','request.resubmitted'])
+   ->groupBy('subject');
+  $latest=DB::table('audit_logs')->whereIn('id',$decisions)->pluck('action','subject');
+  $endOfPeriod=\Carbon\Carbon::parse($end);
+  $pending=[];
+  foreach($history->cursor() as $item){
+   $state=isset($latest[$item->ticket])?Str::after($latest[$item->ticket],'request.'):($item->updated_at->lte($endOfPeriod)?$item->status:'pending');
+   if(in_array($state,['pending','in_review','needs_revision','unit_approved','awaiting_admin','resubmitted'],true))$pending[$item->kind]=($pending[$item->kind]??0)+1;
+  }
+  if($r->user()->role==='cvu_head')return $this->cvuReportActivity($scope,$start,$end,$pending);
   $activity=[];foreach(config('portal.office.'.$r->user()->role,[]) as $kind)$activity[]=['service'=>ServiceRequest::kinds()[$kind],'completed'=>$this->scope($r)->where('kind',$kind)->where('status','approved')->whereBetween('reviewed_at',[$start,$end])->count(),'pending'=>$pending[$kind]??0];
-  if($r->user()->role==='cvu_head'){$activity[]=['service'=>'Community Service','completed'=>Assignment::where('status','completed')->whereBetween('updated_at',[$start,$end])->count(),'pending'=>Assignment::where('created_at','<=',$end)->where(fn($q)=>$q->where('status','active')->orWhere('updated_at','>',$end))->count()];$activity[]=['service'=>'Seminars Held','completed'=>Event::where('type','seminar')->where('status','!=','cancelled')->whereBetween('starts_at',[$start,$end])->count(),'pending'=>Attendance::whereHas('event',fn($q)=>$q->where('type','seminar'))->where('status','pending')->where('created_at','<=',$end)->count()];}
   if($r->user()->role==='slu_head'){$activity[]=['service'=>'Events Completed','completed'=>Event::where('type','leadership')->where('status','completed')->whereBetween('ends_at',[$start,$end])->count(),'pending'=>Event::where('type','leadership')->where('status','published')->where('created_at','<=',$end)->count()];$activity[]=['service'=>'Verified Attendance','completed'=>Attendance::whereHas('event',fn($q)=>$q->where('type','leadership'))->where('status','approved')->whereBetween('time_in',[$start,$end])->count(),'pending'=>Attendance::whereHas('event',fn($q)=>$q->where('type','leadership'))->where('status','pending')->where('created_at','<=',$end)->count()];}
-  return ['records'=>$rows,'activity'=>$activity,'unit'=>$r->user()->role,'date_from'=>$from,'date_to'=>$to];
+  return $activity;
+ }
+ private function cvuReportActivity($scope,string $start,string $end,array $pending):array
+ {
+  $approved=(clone $scope)->where('status','approved')->whereBetween('reviewed_at',[$start,$end])
+   ->selectRaw('kind,count(*) as total')->groupBy('kind')->pluck('total','kind');
+  $released=fn(array $kinds)=>DB::table('audit_logs')->where('action','request.release')->whereBetween('created_at',[$start,$end])
+   ->whereIn('subject',(clone $scope)->whereIn('kind',$kinds)->select('ticket')->toBase())->distinct()->count('subject');
+  $row=fn($service,$completed,$waiting,array $completedLabels,array $pendingLabels=['request pending','requests pending'])=>[
+   'service'=>$service,'completed'=>$completed,'pending'=>$waiting,
+   'completed_label'=>$completedLabels[(int)$completed===1?0:1],'pending_label'=>$pendingLabels[(int)$waiting===1?0:1],
+  ];
+  return [
+   $row('Complaints & Concerns',$approved['complaint']??0,$pending['complaint']??0,['case resolved','cases resolved']),
+   $row('Lost & Found',$released(['lost','found']),($pending['lost']??0)+($pending['found']??0),['item released','items released']),
+   $row('Re-Admission',$approved['readmission']??0,$pending['readmission']??0,['request approved','requests approved']),
+   $row('ID Replacement',$released(['id-replacement']),$pending['id-replacement']??0,['ID released','IDs released']),
+   $row('Community Service',Assignment::where('status','completed')->whereBetween('updated_at',[$start,$end])->count(),
+    Assignment::where('created_at','<=',$end)->where(fn($q)=>$q->where('status','active')->orWhere('updated_at','>',$end))->count(),
+    ['assignment completed','assignments completed'],['active assignment','active assignments']),
+   $row('Seminar',Event::where('type','seminar')->whereIn('status',['published','completed'])
+    ->whereBetween('ends_at',[$start,$end])->where('ends_at','<=',now())->count(),
+    Attendance::whereHas('event',fn($q)=>$q->where('type','seminar'))->where('status','pending')->where('created_at','<=',$end)->count(),
+    ['seminar held','seminars held'],['attendance record to verify','attendance records to verify']),
+   $row('Clearance',$approved['clearance']??0,$pending['clearance']??0,['request cleared','requests cleared']),
+  ];
  }
  private function cardValue(Request $r,string $label,string $page):int {
   $label=strtolower(trim($label));$q=$this->scope($r);$kinds=['complaints'=>['complaint'],'lost-found'=>['lost','found'],'readmission'=>['readmission'],'id-replacement'=>['id-replacement'],'applications'=>['scholarship']];if(isset($kinds[$page]))$q->whereIn('kind',$kinds[$page]);
@@ -107,7 +148,8 @@ class StaffPortalController extends Controller
    str_contains($label,'released')=>$q->where('details->released',true)->count(),
    $page==='lost-found'&&$label==='pending claims'=>$q->awaitingRelease()->count(),
    str_contains($label,'interview')=>$q->whereNotNull('details->interview_at')->count(),
-   str_contains($label,'appointments today')=>$q->where('kind','clearance')->where('details->appointment_date',today()->format('Y-m-d'))->count(),
+   str_contains($label,'appointments today')=>$q->where('kind','clearance')->whereNotIn('status',['cancelled','rejected'])
+    ->where('details->appointment_date',today()->format('Y-m-d'))->count(),
    str_contains($label,'compliance'),str_contains($label,'incomplete'),str_contains($label,'awaiting requirements')=>$q->where('status','needs_revision')->count(),
    str_contains($label,'endorsement')=>$q->where('status','unit_approved')->count(),
    str_contains($label,'pending'),str_contains($label,'for review'),str_contains($label,'validation')=>$q->whereIn('status',['pending','in_review'])->count(),
@@ -136,6 +178,7 @@ class StaffPortalController extends Controller
   $cvuLostFound=$page==='lost-found'&&$r->user()->role==='cvu_head';
   $cvuReadmission=$page==='readmission'&&$r->user()->role==='cvu_head';
   $cvuIdReplacement=$page==='id-replacement'&&$r->user()->role==='cvu_head';
+  $cvuClearance=$page==='clearance'&&$r->user()->role==='cvu_head';
   $sluProposals=$page==='proposals'&&$r->user()->role==='slu_head';
   $sluAchievements=$page==='achievements'&&$r->user()->role==='slu_head';
   $fullProposalQueue=$sluProposals&&$r->query('queue')==='all';
@@ -145,6 +188,10 @@ class StaffPortalController extends Controller
   $sfuQueue=$sfuDashboard||($page==='applications'&&$r->user()->role==='sfu_head');
   $sfuReports=$page==='reports'&&$r->user()->role==='sfu_head';
   $sluReports=$page==='reports'&&$r->user()->role==='slu_head';
+  $cvuReports=$page==='reports'&&$r->user()->role==='cvu_head';
+  $cvuReportHistory=$cvuReports&&($r->query('tab')==='history'
+   ||(!$r->filled('tab')&&($r->filled('report')||$r->filled('status')||$r->filled('search'))));
+  $cvuReportPreview=$cvuReports&&!$cvuReportHistory?$this->cvuReportPreviewData($r):null;
   $scope=$this->scope($r);$kinds=['complaints'=>['complaint'],'lost-found'=>['lost','found'],'readmission'=>['readmission'],'id-replacement'=>['id-replacement'],'applications'=>['scholarship'],'organizations'=>['leadership'],'proposals'=>['activity'],'achievements'=>['achievement'],'clearance'=>['clearance'],'seminars'=>['seminar']];
   if(isset($kinds[$page]))$scope->whereIn('kind',$kinds[$page]);
   $archivedRequestCount=$cvuComplaints||$cvuLostFound||$cvuReadmission
@@ -165,7 +212,12 @@ class StaffPortalController extends Controller
       ->where('details->award',$category)));
    }
   }
-  if($r->filled('search')){
+  $clearanceFilters=$cvuClearance?$this->clearanceFilters($r):[];
+  $availabilityDate=$cvuClearance&&$r->query('tab')==='availability'
+   ?($clearanceFilters['appointment_date']??today()->toDateString()):null;
+  if($availabilityDate)$clearanceFilters['appointment_date']=$availabilityDate;
+  if($cvuClearance)$this->filterClearanceAppointments($scope,$clearanceFilters);
+  if(!$cvuClearance&&$r->filled('search')){
    $search=$r->string('search')->trim()->toString();
    $term='%'.$search.'%';
    $reportKinds=$cvuLostFound?array_keys(array_filter(ServiceRequest::LOST_FOUND_TYPES,
@@ -190,7 +242,7 @@ class StaffPortalController extends Controller
   if(($sluProposals||$sluAchievements)&&$r->filled('organization')){
    $this->filterRequestOrganization($scope,Organization::select('id')->whereKey($r->integer('organization')));
   }
-  $scope->when($r->filled('status'),fn($q)=>match(true){
+  $scope->when(!$cvuClearance&&$r->filled('status'),fn($q)=>match(true){
    $sfuQueue&&$r->status==='pending'=>$q->whereIn('status',['pending','in_review']),
    $cvuLostFound&&$r->status==='claim_pending'=>$q->awaitingRelease(),
    $cvuLostFound&&$r->status==='released'=>$q->where('details->released',true),
@@ -201,26 +253,44 @@ class StaffPortalController extends Controller
   $scope->when($sfuQueue&&$r->filled('program'),fn($q)=>$q->whereHas('user',fn($user)=>$user->where('course',$r->string('program')->toString())));
   if($page==='points')$scope->where('details->adjustment',true)->whereIn('status',['unit_approved','awaiting_admin']);
   if($sluDashboard&&!$fullSluQueue&&!$r->filled('status'))$scope->whereIn('status',['pending','in_review','needs_revision','unit_approved','awaiting_admin']);
+  $canConfirmClearance=$cvuClearance&&!$r->boolean('archive')&&(clone $scope)->withClearanceAppointmentStatus('pending')
+   ->where('details->appointment_date','>=',today()->toDateString())->cursor()
+   ->contains(fn(ServiceRequest $item)=>$this->isUpcomingClearanceAppointment($item));
+  if($cvuClearance)$scope->orderByDesc('details->appointment_date')->orderBy('details->schedule');
   $queueSize=$fullSluQueue||$fullProposalQueue?15:(($sfuDashboard||$sluDashboard||$sluProposals)?4:5);
   $requests=$scope->latest()->when($sluProposals||$sluAchievements||$cvuLostFound||$cvuReadmission||$cvuIdReplacement,fn($query)=>$query->orderByDesc('id'))
    ->paginate($queueSize,['*'],'transactions')->withQueryString();
   if(($sfuQueue&&!$sfuDashboard)||$membershipTab||$sluProposals||$sluAchievements||$page==='points')$requests->appends(['review'=>null,'report'=>null]);
   $reportQuery=$this->reports($r)->when($unit,fn($q)=>$q->whereHas('user',fn($u)=>$u->where('role',$unit)));
-  $reportPeriods=$sluReports?$this->filterSluReportPeriod($r,$reportQuery):[];
+  $reportPeriods=$sluReports||$cvuReportHistory?$this->filterReportPeriod($r,$reportQuery,includeMonths:$sluReports):[];
   $sluReportActivity=$sluReports?$this->scope($r)->selectRaw('kind, count(*) as total')->groupBy('kind')->pluck('total','kind'):collect();
   if($r->filled('search')){
    $search=$r->string('search')->trim()->toString();
-   $reportId=$sluReports&&preg_match('/\A(?:RPT-SLU-)?([0-9]+)\z/i',$search,$matches)?(int)$matches[1]:null;
+   $reportId=($sluReports||$cvuReports)&&preg_match('/\A(?:RPT-(?:SLU|CVU)-)?([0-9]+)\z/i',$search,$matches)?(int)$matches[1]:null;
    $reportQuery->where(fn($q)=>$q->where('title','like','%'.$search.'%')->when($reportId,fn($match)=>$match->orWhere('id',$reportId)));
   }
   $reports=$reportQuery->when($r->filled('status'),fn($q)=>$q->where('status',$r->status))
    ->when($sfuReports&&$r->filled('semester'),fn($q)=>$q->where('semester',$r->string('semester')->toString()))
-   ->latest()->when($sluReports,fn($q)=>$q->orderByDesc('id'))->paginate(in_array($r->user()->role,['admin','assistant'])?4:5,['*'],'reports');
-  $reports->appends($sfuReports||$sluReports?$r->except(['report','review']):$r->query());
+   ->latest()->when($sluReports||$cvuReports,fn($q)=>$q->orderByDesc('id'))->paginate(in_array($r->user()->role,['admin','assistant'])?4:5,['*'],'reports');
+  $reports->appends($sfuReports||$sluReports||$cvuReports?$r->except(['report','review','history_report']):$r->query());
+  $cvuHistoryReport=null;
+  $cvuReportSubmissionDates=collect();
+  if($cvuReportHistory){
+   $cvuHistoryReport=$reports->firstWhere('id',$r->integer('history_report'))??$reports->first();
+   $subjects=$reports->getCollection()->map(fn(Report $report)=>'report:'.$report->id);
+   $cvuReportSubmissionDates=DB::table('audit_logs')->where('action','report.pending')->whereIn('subject',$subjects)
+    ->groupBy('subject')->selectRaw('subject, max(created_at) as submitted_at')->pluck('submitted_at','subject');
+  }
   $counts=$this->scope($r)->selectRaw('status,count(*) as total')->groupBy('status')->pluck('total','status');
   $reportCounts=$this->reports($r)->selectRaw('status,count(*) as total')->groupBy('status')->pluck('total','status');
   $organizations=Organization::withCount('members')->get();
-  $events=Event::withCount(['attendances'=>fn($q)=>$q->when($page==='seminars',fn($x)=>$x->where('status','<>','cancelled'))])->latest()->get();
+  $events=Event::withCount(['attendances'=>fn($q)=>$q->when($page==='seminars',fn($x)=>$x->where('status','<>','cancelled'))])
+   ->when($page==='seminars',fn($q)=>$q->where('type','seminar'))->latest()->get();
+  $seminarOverview=null;
+  if($page==='seminars'){
+   $seminarOverview=$this->seminarOverview($r,$events);
+   if($r->boolean('export_attendance'))return $this->exportSeminarAttendance($seminarOverview);
+  }
   $eventVenues=collect();
   $eventCalendar=null;
   if($page==='events'){
@@ -243,6 +313,8 @@ class StaffPortalController extends Controller
    }
    $community=$this->communityOverview($r,$assignments,$filters);
    if($r->boolean('export'))return $this->exportCommunityService($community['rows']);
+   $community['support']=DB::table('settings')->whereIn('key',$assignments->map(fn($assignment)=>'staff.assignment-support.'.$assignment->id))
+    ->pluck('value','key')->mapWithKeys(fn($value,$key)=>[Str::afterLast($key,'.')=>json_decode($value,true)]);
    $community['feedbackAvailable']=Schema::hasTable('assignment_feedback_entries');
    if($community['feedbackAvailable'])$assignments->load('feedbackEntries.author');
   }
@@ -274,13 +346,21 @@ class StaffPortalController extends Controller
     ->where('audit_logs.action','points.rules')->latest('audit_logs.id')->limit(20)
     ->get(['audit_logs.details','audit_logs.created_at','users.name']);
   }
-  $unitSettings=$page==='settings'&&in_array($r->user()->role,['sfu_head','slu_head'],true);
+  $unitSettings=$page==='settings'&&in_array($r->user()->role,['cvu_head','sfu_head','slu_head'],true);
   $audit=DB::table('audit_logs')->when(!in_array($r->user()->role,['admin','assistant']),fn($q)=>$q->where('user_id',$r->user()->id))
    ->when($unitSettings,fn($q)=>$q->where('action','account.login'))->latest('id')->limit($unitSettings?20:80)->get();
   $contentLibrary=$page==='content'?$this->contentLibrary($r):null;
   $slots=array_map(fn($slot)=>[...$slot,'end'=>$slot['end']??'—'],$this->metadata('clearance-slots'));$rules=$this->metadata('points-rules');
+  $clearanceBookings=$cvuClearance&&($availabilityDate||$r->query('panel')==='reschedule')?ServiceRequest::where('kind','clearance')
+   ->whereNotIn('status',['cancelled','rejected'])->when($availabilityDate,fn($q)=>$q->where('details->appointment_date',$availabilityDate))->get(['details'])
+   ->countBy(fn($item)=>($item->details['appointment_date']??'').' '.($item->details['schedule']??'')):collect();
+  $clearanceAvailability=$availabilityDate?$this->clearanceAvailability($slots,$clearanceBookings,$clearanceFilters):null;
   $designs=json_decode(file_get_contents(base_path('design-pages.json')),true);$design=$designs[$r->user()->role][$page]??['title'=>$menus[$page],'description'=>''];
+  if($availabilityDate)$design['description']='Set office hours and available dates for clearance appointments.';
+  if($cvuReports)$design['description']='Compile unit activity reports and submit them for review.';
+  if($unitSettings&&$r->user()->role==='cvu_head')$design['description']='Manage your account, preferences, and security.';
   if(!$sluReports&&!$cvuDashboard)foreach($design['cards']??[] as $i=>$card)$design['cards'][$i]['value']=$community['counts'][$i]??$this->cardValue($r,$card['label'],$page);
+  if($cvuReports)$design['cards'][1]['value']=$reportCounts->only(['pending','awaiting_admin','assistant_revision'])->sum();
   $cvuSummary=collect();$cvuReviewQueue=null;$cvuCommunityStats=[];
   if($cvuDashboard){
    $cvuSummary=$this->scope($r)->whereDate('created_at',today())
@@ -306,6 +386,9 @@ class StaffPortalController extends Controller
   if(!$r->filled('report')&&$r->filled('review')){$r->validate(['review'=>'integer|min:1']);$selectedRequest=$this->scope($r)->findOrFail($r->integer('review'));}
   elseif($sfuDashboard)$selectedRequest=$requests->first();
   if($selectedRequest){$selectedRequest->load(['user','reviewer']);$selectedHistory=DB::table('audit_logs')->leftJoin('users','users.id','=','audit_logs.user_id')->where('subject',$selectedRequest->ticket)->select('audit_logs.*','users.name')->orderBy('audit_logs.id')->get();}
+  $canConfirmSelectedClearance=$cvuClearance&&$selectedRequest?->kind==='clearance'
+   &&empty($selectedRequest->details['archived'])&&$selectedRequest->clearanceAppointmentStatus()==='pending'
+   &&$this->isUpcomingClearanceAppointment($selectedRequest);
   $achievementMatch=null;
   if($sluAchievements&&$selectedRequest?->kind==='achievement'&&empty($selectedRequest->details['adjustment'])){
    $details=$selectedRequest->details??[];
@@ -323,7 +406,240 @@ class StaffPortalController extends Controller
   $sluActivity=$sluDashboard?$this->sluActivity($r):collect();
   $orgDirectory=$sluOrganizations&&!$membershipTab?$this->organizationDirectory($r,$organizations,$organizationPoints):null;
   $orgForm=$sluOrganizations?$this->organizationFormOptions():null;
-  return view('workspace.page',compact('selectedReport','reportHistory','selectedRequest','selectedHistory','page','menus','design','requests','reports','reportPeriods','sluReportActivity','counts','reportCounts','organizations','events','eventVenues','eventCalendar','assignments','students','attendance','journals','points','leadershipPoints','scoringPublication','scoringHistory','audit','contentLibrary','slots','rules','sfuPrograms','sfuSummary','fullSluQueue','fullProposalQueue','sluDeadlines','sluActivity','membershipTab','orgDirectory','orgForm','achievementCategories','achievementMatch','cvuSummary','cvuReviewQueue','cvuCommunityStats','archivedRequestCount','communityHourLimits','checkedStudent','community'));
+  return view('workspace.page',compact('selectedReport','reportHistory','selectedRequest','selectedHistory','page','menus','design','requests','reports','reportPeriods','sluReportActivity','cvuReportHistory','cvuReportPreview','cvuHistoryReport','cvuReportSubmissionDates','counts','reportCounts','organizations','events','eventVenues','eventCalendar','seminarOverview','assignments','students','attendance','journals','points','leadershipPoints','scoringPublication','scoringHistory','audit','contentLibrary','slots','clearanceBookings','clearanceAvailability','canConfirmClearance','canConfirmSelectedClearance','rules','sfuPrograms','sfuSummary','fullSluQueue','fullProposalQueue','sluDeadlines','sluActivity','membershipTab','orgDirectory','orgForm','achievementCategories','achievementMatch','cvuSummary','cvuReviewQueue','cvuCommunityStats','archivedRequestCount','communityHourLimits','checkedStudent','community'));
+ }
+
+ private function cvuReportPreviewData(Request $request):array
+ {
+  $dates=$request->validate(['date_from'=>'nullable|date_format:Y-m-d','date_to'=>'nullable|date_format:Y-m-d']);
+  $from=$dates['date_from']??today()->startOfMonth()->toDateString();
+  $to=$dates['date_to']??today()->toDateString();
+  if($to<$from)throw ValidationException::withMessages(['date_to'=>'The end date must be on or after the start date.'])->redirectTo(url('/workspace/reports'));
+  $settings=DB::table('settings')->whereIn('key',['academic_year','semester'])->pluck('value','key');
+  return ['date_from'=>$from,'date_to'=>$to,'settings'=>$settings,'activity'=>$this->reportActivity($request,$from,$to)];
+ }
+
+ public function cvuReportPreview(Request $request,string $format)
+ {
+  $this->only($request,'cvu_head');
+  $values=$request->validate([
+   'date_from'=>'required|date_format:Y-m-d','date_to'=>'required|date_format:Y-m-d|after_or_equal:date_from',
+   'summary'=>'nullable|string|max:5000','unit_note'=>'nullable|string|max:3000','title'=>'nullable|string|max:150',
+   'academic_year'=>'nullable|string|max:30','semester'=>'nullable|in:1st Semester,2nd Semester,Summer',
+   'submission_message'=>'nullable|string|max:3000',
+  ]);
+  $period=array_intersect_key($values,array_flip(['date_from','date_to']));
+  if($format==='preview'){
+   return redirect(url()->query('/workspace/reports',$period))->withInput(array_diff_key($values,$period));
+  }
+  $activity=$this->reportActivity($request,$period['date_from'],$period['date_to']);
+  return $this->renderCvuReportExport($format,$activity,$values,'cvu-report-'.$period['date_from'].'-to-'.$period['date_to']);
+ }
+
+ public function cvuReportHistoryExport(Request $request,Report $report,string $format)
+ {
+  $this->only($request,'cvu_head');
+  abort_unless($report->user_id===$request->user()->id,403);
+  $snapshot=$report->snapshot??[];
+  $values=$report->only(['title','summary','semester'])+array_intersect_key($snapshot,array_flip(['date_from','date_to','unit_note']));
+  $activity=array_map(fn($row)=>$row+['completed_label'=>'completed','pending_label'=>'pending'],$snapshot['activity']??[]);
+  return $this->renderCvuReportExport($format,$activity,$values,'cvu-report-'.str_pad($report->id,4,'0',STR_PAD_LEFT));
+ }
+
+ private function renderCvuReportExport(string $format,array $activity,array $values,string $filename)
+ {
+  if($format==='print')return view('workspace.cvu-report-print',compact('activity','values'));
+  return response()->streamDownload(function()use($activity,$values){
+   $file=fopen('php://output','w');
+   fwrite($file,"\xEF\xBB\xBF");
+   fputcsv($file,['Reporting period',$values['date_from']??'',$values['date_to']??''],escape:'');
+   fputcsv($file,['Service','Period activity','Pending at period end'],escape:'');
+   foreach($activity as $row)fputcsv($file,[$row['service'],$row['completed'].' '.$row['completed_label'],$row['pending'].' '.$row['pending_label']],escape:'');
+   foreach(['summary'=>'Unit Head summary','unit_note'=>'Issues & follow-up'] as $field=>$label){
+    if(filled($values[$field]??null)){
+     $value=$values[$field];
+     fputcsv($file,[$label,preg_match('/^\s*[=+@-]/',$value)?"'".$value:$value],escape:'');
+    }
+   }
+   fclose($file);
+  },$filename.'.csv',['Content-Type'=>'text/csv; charset=UTF-8']);
+ }
+
+ private function clearanceFilters(Request $request):array
+ {
+  return $request->validate([
+   'search'=>'nullable|string|max:150','appointment_date'=>'nullable|date_format:Y-m-d','status'=>'nullable|string|max:40','tab'=>'nullable|in:appointments,availability',
+   'appointment_status'=>'nullable|in:'.implode(',',array_keys(ServiceRequest::CLEARANCE_APPOINTMENT_STATUSES)),
+  ]);
+ }
+
+ private function filterClearanceAppointments($query,array $filters):void
+ {
+  if(filled($filters['appointment_date']??null))$query->where('details->appointment_date',$filters['appointment_date']);
+  if(filled($filters['appointment_status']??null))$query->withClearanceAppointmentStatus($filters['appointment_status']);
+  if(filled($filters['status']??null))$query->where('status',$filters['status']);
+  if(filled($filters['search']??null)){
+   $term='%'.trim($filters['search']).'%';
+   $query->where(fn($items)=>$items->where('ticket','like',$term)->orWhere('details->applicant->name','like',$term)
+    ->orWhereHas('user',fn($student)=>$student->where('name','like',$term)->orWhere('student_id','like',$term)));
+  }
+ }
+
+ private function isUpcomingClearanceAppointment(ServiceRequest $item):bool
+ {
+  $schedule=($item->details['appointment_date']??'').' '.($item->details['schedule']??'');
+  if(!preg_match('/\A\d{4}-\d{2}-\d{2} (?:[01]\d|2[0-3]):[0-5]\d\z/',$schedule))return false;
+  $time=\Carbon\Carbon::createFromFormat('!Y-m-d H:i',$schedule);
+  return $time&&$time->format('Y-m-d H:i')===$schedule&&$time->isFuture();
+ }
+
+ private function clearanceAvailability(array $slots,Collection $bookings,array $filters):array
+ {
+  $date=$filters['appointment_date'];
+  $day=\Carbon\CarbonImmutable::parse($date);
+  $daySlots=collect($slots)->where('date',$date)->sortBy('start')->mapWithKeys(function($slot)use($bookings,$date){
+   $key=$date.' '.$slot['start'];
+   $booked=$bookings->get($key,0);
+   $status=match(true){
+    !($slot['open']??false)||!\Carbon\Carbon::parse($key)->isFuture()=>'Closed',
+    $booked>=$slot['capacity']=>'Full',
+    default=>'Available',
+   };
+   return [$key=>[...$slot,'booked'=>$booked,'status'=>$status]];
+  });
+  $visible=$daySlots;
+  if(filled($filters['search']??null)){
+   $query=ServiceRequest::where('kind','clearance')->whereNotIn('status',['cancelled','rejected']);
+   $this->filterClearanceAppointments($query,$filters);
+   $found=$query->get(['details'])->map(fn($item)=>$date.' '.($item->details['schedule']??''))->flip();
+   $visible=$daySlots->intersectByKeys($found);
+  }
+  return ['day'=>$day,'slots'=>$visible,'available'=>$daySlots->where('status','Available')->count(),
+   'canClose'=>$day->gte(today())&&$daySlots->contains(fn($slot)=>($slot['open']??false)&&\Carbon\Carbon::parse($date.' '.$slot['start'])->isFuture())];
+ }
+
+ public function confirmClearanceAppointments(Request $request)
+ {
+  $this->only($request,'cvu_head');
+  $filters=$this->clearanceFilters($request);
+  $count=DB::transaction(function()use($request,$filters){
+   $query=ServiceRequest::where('kind','clearance')->with('user')->withClearanceAppointmentStatus('pending')
+    ->where('details->appointment_date','>=',today()->toDateString())
+    ->where(fn($active)=>$active->whereNull('details->archived')->orWhere('details->archived',false));
+   $this->filterClearanceAppointments($query,$filters);
+   $appointments=$query->orderBy('id')->lockForUpdate()->get()->filter(fn($item)=>$this->isUpcomingClearanceAppointment($item));
+   foreach($appointments as $appointment){
+    $this->saveClearanceAppointment($request,$appointment,$appointment->details['appointment_date'],$appointment->details['schedule']);
+   }
+   return $appointments->count();
+  });
+  $message=$count?$count.' '.Str::plural('appointment',$count).' confirmed.':'No pending future appointments matched the filters.';
+  return redirect(url()->query('/workspace/clearance',$filters))->with('success',$message);
+ }
+
+ public function clearanceAppointment(Request $request,ServiceRequest $serviceRequest)
+ {
+  $this->only($request,'cvu_head');
+  abort_unless($serviceRequest->kind==='clearance',404);
+  $values=$request->validate(['action'=>'required|in:confirm,reschedule','slot'=>'required_if:action,reschedule|nullable|date_format:Y-m-d H:i']);
+  $reschedule=$values['action']==='reschedule';
+  DB::transaction(function()use($request,$serviceRequest,$values,$reschedule){
+   if($reschedule)$this->lockClearanceSlots();
+   $item=ServiceRequest::with('user')->lockForUpdate()->findOrFail($serviceRequest->id);
+   $this->requireCondition(in_array($item->status,['pending','in_review'],true)&&empty($item->details['archived']),422,
+    'This appointment can no longer be changed.');
+   if($reschedule){
+    [$date,$time]=explode(' ',$values['slot'],2);
+    $this->validateClearanceReschedule($item,$date,$time);
+   }else{
+    $this->requireCondition($this->isUpcomingClearanceAppointment($item),422,'Only future appointments can be confirmed.');
+    $date=$item->details['appointment_date'];
+    $time=$item->details['schedule'];
+   }
+   $this->saveClearanceAppointment($request,$item,$date,$time);
+  });
+  return back()->with('success',$reschedule?'Appointment rescheduled.':'Appointment confirmed.')
+   ->with('clearance_appointment_saved',$serviceRequest->id);
+ }
+
+ private function lockClearanceSlots():void
+ {
+  DB::table('settings')->insertOrIgnore(['key'=>'staff.clearance-slots','value'=>'[]']);
+  DB::table('settings')->where('key','staff.clearance-slots')->lockForUpdate()->first();
+ }
+
+ private function validateClearanceReschedule(ServiceRequest $item,string $date,string $time):void
+ {
+  $key=$date.' '.$time;
+  $slot=$this->metadata('clearance-slots')[$key]??null;
+  $this->requireCondition($slot&&($slot['open']??false)&&\Carbon\Carbon::parse($key)->isFuture(),422,'Choose an open future appointment.');
+  $booked=ServiceRequest::where('kind','clearance')->whereKeyNot($item->id)->whereNotIn('status',['rejected','cancelled'])
+   ->where('details->appointment_date',$date)->where('details->schedule',$time)->count();
+  $this->requireCondition($booked<(int)$slot['capacity'],422,'This appointment slot is full.');
+ }
+
+ private function saveClearanceAppointment(Request $request,ServiceRequest $item,string $date,string $time):void
+ {
+  $details=$item->details;
+  $rescheduled=($details['appointment_date']??null)!==$date||($details['schedule']??null)!==$time;
+  if(!$rescheduled&&($details['appointment_status']??null)==='confirmed')return;
+  $details=array_replace($details,[
+   'appointment_date'=>$date,'schedule'=>$time,'appointment_slot'=>$date.' '.$time,'appointment_status'=>'confirmed',
+  ]);
+  $item->update(['details'=>$details]);
+  $action=$rescheduled?'rescheduled':'confirmed';
+  $this->audit($request,'clearance.appointment_'.$action,$item->ticket);
+  \App\Support\StaffAlerts::account($item->user,'Clearance appointment '.$action.': '.$item->ticket,
+   '/cvu/submitted/'.$item->id,message:'Your clearance appointment is scheduled on '.$date.' at '.$time.'.');
+ }
+ private function seminarOverview(Request $request,Collection $seminars): array
+ {
+  $labels=['upcoming'=>'Upcoming','ongoing'=>'Ongoing','completed'=>'Completed','ended'=>'Ended','draft'=>'Draft','cancelled'=>'Cancelled'];
+  $filters=$request->validate([
+   'seminar_search'=>'nullable|string|max:150','seminar_status'=>'nullable|in:'.implode(',',array_keys($labels)),
+   'seminar'=>'nullable|integer|min:1','participant_search'=>'nullable|string|max:150','course'=>'nullable|string|max:120',
+  ]);
+  $now=now();
+  $statuses=$seminars->mapWithKeys(fn($seminar)=>[$seminar->id=>match(true){
+   $seminar->status!=='published'=>$seminar->status,
+   $seminar->starts_at->gt($now)=>'upcoming',
+   $seminar->ends_at->lt($now)=>'ended',
+   default=>'ongoing',
+  }]);
+  $term=Str::lower(trim($filters['seminar_search']??''));
+  $schedule=$seminars->filter(fn($seminar)=>($term===''||Str::contains(Str::lower($seminar->title.' '.$seminar->venue),$term))
+   &&(empty($filters['seminar_status'])||$statuses[$seminar->id]===$filters['seminar_status']));
+
+  $selected=$seminars->filter(fn($seminar)=>$statuses[$seminar->id]==='ongoing')->sortBy('starts_at')->first();
+  if(isset($filters['seminar'])){
+   $selected=$seminars->firstWhere('id',(int)$filters['seminar']);
+   abort_unless($selected,404);
+  }
+  $records=$selected?$selected->attendances()->with('user')->get()->sortBy(fn($entry)=>Str::lower($entry->user->name)):collect();
+  $registered=$records->where('status','<>','cancelled');
+  $studentTerm=Str::lower(trim($filters['participant_search']??''));
+  $filteredRecords=$records->filter(fn($entry)=>($studentTerm===''||Str::contains(Str::lower($entry->user->name.' '.$entry->user->student_id),$studentTerm))
+   &&(empty($filters['course'])||$entry->user->course===$filters['course']));
+  return [
+   'schedule'=>$schedule,'statuses'=>$statuses,'labels'=>$labels,'selected'=>$selected,
+   'participants'=>$filteredRecords->where('status','<>','cancelled'),
+   'courses'=>$registered->pluck('user.course')->filter()->unique()->sort(),'records'=>$filteredRecords,
+  ];
+ }
+
+ private function exportSeminarAttendance(array $overview)
+ {
+  abort_unless($overview['selected'],404);
+  return response()->streamDownload(function()use($overview){
+   $csv=fopen('php://output','w');
+   fputcsv($csv,['Student','Student ID','Contact','Course','Year'],escape:'');
+   foreach($overview['participants'] as $record){
+    $user=$record->user;
+    $fields=[$user->name,$user->student_id,$user->phone,$user->course,$user->year_level];
+    fputcsv($csv,array_map(fn($value)=>preg_match('/^\s*[=+@-]/',(string)$value)?"'".$value:$value,$fields),escape:'');
+   }
+   fclose($csv);
+  },'seminar-'.$overview['selected']->id.'-attendance.csv',['Content-Type'=>'text/csv; charset=UTF-8']);
  }
  private function contentLibrary(Request $request):array
  {
@@ -342,12 +658,12 @@ class StaffPortalController extends Controller
    ['path'=>$request->url(),'pageName'=>'content_page']))->withQueryString();
   return compact('library','preview');
  }
- private function filterSluReportPeriod(Request $request,\Illuminate\Database\Eloquent\Builder $query):array
+ private function filterReportPeriod(Request $request,\Illuminate\Database\Eloquent\Builder $query,bool $includeMonths):array
  {
   $months=[];$terms=[];
   $periods=(clone $query)->toBase()->select('semester','academic_year','snapshot->date_from as date_from','snapshot->date_to as date_to')->distinct()->get();
   foreach($periods as $period){
-   $month=Report::reportingMonth($period->date_from,$period->date_to);
+   $month=$includeMonths?Report::reportingMonth($period->date_from,$period->date_to):null;
    if($month)$months['month:'.$month]=\Carbon\CarbonImmutable::createFromFormat('!Y-m',$month)->format('F Y');
    $terms['term:'.$period->semester.':'.$period->academic_year]=[$period->semester,$period->academic_year];
   }
@@ -585,12 +901,11 @@ class StaffPortalController extends Controller
   $v=$r->validate(['review_note'=>'required|string|min:5|max:3000','interview_at'=>$interviewRules,'appointment_date'=>'nullable|date','schedule'=>'nullable|date_format:H:i','identity_verified'=>'nullable|boolean','hymn_completed'=>'nullable|boolean',
    'meeting_type'=>$serviceRequest->kind==='complaint'&&$action==='schedule'?'sometimes|required|in:Interview,Case Conference':'exclude']);
   DB::transaction(function()use($r,$serviceRequest,$v){
-   if($serviceRequest->kind==='clearance'){DB::table('settings')->insertOrIgnore(['key'=>'staff.clearance-slots','value'=>'[]']);DB::table('settings')->where('key','staff.clearance-slots')->lockForUpdate()->first();}
+   if($serviceRequest->kind==='clearance')$this->lockClearanceSlots();
    $q=ServiceRequest::lockForUpdate()->findOrFail($serviceRequest->id);$this->requireCondition(in_array($q->status,['pending','in_review']),422);$details=$q->details;
    if($q->kind==='clearance'&&(isset($v['appointment_date'])||isset($v['schedule']))){
     $date=$v['appointment_date']??$details['appointment_date'];$time=$v['schedule']??$details['schedule'];$key=$date.' '.$time;$changed=$key!==(($details['appointment_date']??'').' '.($details['schedule']??''));
-    $slots=json_decode(DB::table('settings')->where('key','staff.clearance-slots')->value('value')??'[]',true);$slot=$slots[$key]??null;
-    if($changed){$this->requireCondition(\Carbon\Carbon::parse($key)->isFuture()&&$slot&&($slot['open']??false),422,'Choose an open future appointment.');$booked=ServiceRequest::where('kind','clearance')->where('id','!=',$q->id)->whereNotIn('status',['rejected','cancelled'])->where('details->appointment_date',$date)->where('details->schedule',$time)->count();$this->requireCondition($booked<(int)$slot['capacity'],422,'This appointment slot is full.');}
+    if($changed)$this->validateClearanceReschedule($q,$date,$time);
     $details['appointment_date']=$date;$details['schedule']=$time;$details['appointment_slot']=$key;$details['appointment_status']='confirmed';
    }
    foreach(['interview_at','identity_verified','hymn_completed','meeting_type'] as $key)if(array_key_exists($key,$v))$details[$key]=$v[$key];
@@ -640,22 +955,31 @@ class StaffPortalController extends Controller
  public function report(Request $r,Report $report){abort_unless(in_array($r->user()->role,['admin','assistant'])||$report->user_id===$r->user()->id,403);$report->load('user');$history=DB::table('audit_logs')->leftJoin('users','users.id','=','audit_logs.user_id')->where('subject','report:'.$report->id)->select('audit_logs.*','users.name')->orderBy('audit_logs.id')->get();return view('workspace.report',['item'=>$report,'history'=>$history,'menus'=>self::menus($r->user()->role)]);}
  public function reportStart(Request $r,Report $report){$this->only($r,'admin');DB::transaction(function()use($r,$report){$q=Report::lockForUpdate()->findOrFail($report->id);abort_unless($q->status==='awaiting_admin',422);$snapshot=$q->snapshot;if(!isset($snapshot['records']))$snapshot=['records'=>$snapshot,'version'=>1];if(!isset($snapshot['admin_review_started_at'])){$snapshot['admin_review_started_at']=now()->toIso8601String();$q->update(['snapshot'=>$snapshot]);$this->audit($r,'report.review_started','report:'.$q->id);}});return redirect(isset(self::menus($r->user()->role)[$r->input('page')??''])?'/workspace/'.$r->input('page').'?report='.$report->id:'/workspace/report/'.$report->id);}
  public function reportStore(Request $r){
-  abort_unless(in_array($r->user()->role,['cvu_head','slu_head','sfu_head']),403);$v=$r->validate(['title'=>'required|string|max:150','academic_year'=>'required|string|max:30','semester'=>'required|in:1st Semester,2nd Semester,Summer','summary'=>'required|string|min:30|max:5000','date_from'=>'required|date','date_to'=>'required|date|after_or_equal:date_from','draft'=>'nullable|boolean','attachments'=>'nullable|array|max:5','attachments.*'=>'file|max:10240|mimes:pdf,png,jpg,jpeg,xlsx,csv,docx']);
+  $role=$r->user()->role;
+  abort_unless(in_array($role,['cvu_head','slu_head','sfu_head']),403);
+  if($role==='cvu_head'&&$r->boolean('report_workspace'))$r->merge(['_dialog'=>'cvu-submit-report']);
+  $v=$r->validate(['title'=>'required|string|max:150','academic_year'=>'required|string|max:30','semester'=>'required|in:1st Semester,2nd Semester,Summer','summary'=>'required|string|min:30|max:5000','date_from'=>'required|date','date_to'=>'required|date|after_or_equal:date_from','unit_note'=>'nullable|string|max:3000','submission_message'=>'nullable|string|max:3000','draft'=>'nullable|boolean','attachments'=>'nullable|array|max:5','attachments.*'=>'file|max:10240|mimes:pdf,png,jpg,jpeg,xlsx,csv,docx']);
   $snapshot=$this->snapshot($r,$v['date_from'],$v['date_to']);
+  if($role==='cvu_head'&&array_key_exists('unit_note',$v))$snapshot['unit_note']=$v['unit_note'];
+  if($role==='cvu_head'&&isset($v['submission_message']))$snapshot['submission_message']=$v['submission_message'];
   $files=[];foreach($r->file('attachments',[]) as $f)$files[]=['path'=>$f->store('staff-reports'),'name'=>$f->getClientOriginalName(),'size'=>$f->getSize()];
-  $item=Report::create(['user_id'=>$r->user()->id,'title'=>$v['title'],'academic_year'=>$v['academic_year'],'semester'=>$v['semester'],'summary'=>$v['summary'],'snapshot'=>[...$snapshot,'files'=>$files,'version'=>1,'versions'=>[]],'status'=>$r->boolean('draft')?'draft':'pending']);$this->audit($r,'report.'.$item->status,'report:'.$item->id,$v['summary']);if($item->status==='pending')\App\Support\StaffAlerts::role('assistant','New unit report: '.$item->title,'/workspace/report/'.$item->id);return redirect('/workspace/report/'.$item->id)->with('success',$r->boolean('draft')?'Draft saved.':'Report submitted to Assistant.');
+  $item=Report::create(['user_id'=>$r->user()->id,'title'=>$v['title'],'academic_year'=>$v['academic_year'],'semester'=>$v['semester'],'summary'=>$v['summary'],'snapshot'=>[...$snapshot,'files'=>$files,'version'=>1,'versions'=>[]],'status'=>$r->boolean('draft')?'draft':'pending']);
+  $this->audit($r,'report.'.$item->status,'report:'.$item->id,$v['summary']);
+  if($item->status==='pending')\App\Support\StaffAlerts::role('assistant','New unit report: '.$item->title,'/workspace/report/'.$item->id,message:$snapshot['submission_message']??'');
+  return redirect('/workspace/report/'.$item->id)->with('success',$r->boolean('draft')?'Draft saved.':'Report submitted to Assistant.');
  }
  public function reportUpdate(Request $r,Report $report){
-  $v=$r->validate(['summary'=>'nullable|string|min:30|max:5000','unit_note'=>'sometimes|nullable|string|max:3000','review_note'=>'nullable|string|min:5|max:3000','status'=>'required|in:pending,draft,awaiting_admin,needs_revision,assistant_revision,approved,rejected','check_content'=>'sometimes|accepted','check_files'=>'sometimes|accepted','check_source'=>'sometimes|accepted','attachments'=>'nullable|array|max:5','attachments.*'=>'file|max:10240|mimes:pdf,png,jpg,jpeg,xlsx,csv,docx']);
+  $v=$r->validate(['summary'=>'nullable|string|min:30|max:5000','unit_note'=>'sometimes|nullable|string|max:3000','submission_message'=>'sometimes|nullable|string|max:3000','review_note'=>'nullable|string|min:5|max:3000','status'=>'required|in:pending,draft,awaiting_admin,needs_revision,assistant_revision,approved,rejected','check_content'=>'sometimes|accepted','check_files'=>'sometimes|accepted','check_source'=>'sometimes|accepted','attachments'=>'nullable|array|max:5','attachments.*'=>'file|max:10240|mimes:pdf,png,jpg,jpeg,xlsx,csv,docx']);
   DB::transaction(function()use($r,$report,$v){$q=Report::lockForUpdate()->findOrFail($report->id);$role=$r->user()->role;$previousStatus=$q->status;
    if($q->user_id===$r->user()->id){
     abort_unless(in_array($q->status,['draft','needs_revision'])&&in_array($v['status'],['draft','pending'])&&isset($v['summary']),422);
     $snapshot=$q->snapshot;
     if(!isset($snapshot['records']))$snapshot=['records'=>$snapshot,'version'=>1,'versions'=>[]];
-    $snapshot['versions'][]=['version'=>$snapshot['version']??1,'summary'=>$q->summary,'unit_note'=>$snapshot['unit_note']??null,'status'=>$q->status,'files'=>$snapshot['files']??[],'records'=>$snapshot['records'],'saved_at'=>now()->toIso8601String()];
+    $snapshot['versions'][]=['version'=>$snapshot['version']??1,'summary'=>$q->summary,'unit_note'=>$snapshot['unit_note']??null,'submission_message'=>$snapshot['submission_message']??null,'status'=>$q->status,'files'=>$snapshot['files']??[],'records'=>$snapshot['records'],'saved_at'=>now()->toIso8601String()];
     if(isset($snapshot['date_from'],$snapshot['date_to']))$snapshot=[...$snapshot,...$this->snapshot($r,$snapshot['date_from'],$snapshot['date_to'])];
     if($r->hasFile('attachments')){$files=[];foreach($r->file('attachments') as $f)$files[]=['path'=>$f->store('staff-reports'),'name'=>$f->getClientOriginalName(),'size'=>$f->getSize()];$snapshot['files']=$files;}
-    if($role==='slu_head'&&array_key_exists('unit_note',$v))$snapshot['unit_note']=$v['unit_note'];
+    if(in_array($role,['cvu_head','slu_head'],true)&&array_key_exists('unit_note',$v))$snapshot['unit_note']=$v['unit_note'];
+    if($role==='cvu_head'&&array_key_exists('submission_message',$v))$snapshot['submission_message']=$v['submission_message'];
     $snapshot['version']=($snapshot['version']??1)+1;
     unset($snapshot['admin_review_started_at']);
     $q->update(['summary'=>$v['summary'],'snapshot'=>$snapshot,'status'=>$v['status']]);
@@ -670,12 +994,13 @@ class StaffPortalController extends Controller
    $title='Report update: '.$q->title.' ('.str_replace('_',' ',$v['status']).')';
    match($v['status']){
     'draft'=>null,
-    'pending'=>\App\Support\StaffAlerts::role('assistant',$title,$path,$previousStatus==='draft'?'submissions':'resubmitted'),
+    'pending'=>\App\Support\StaffAlerts::role('assistant',$title,$path,$previousStatus==='draft'?'submissions':'resubmitted',message:$q->snapshot['submission_message']??''),
     'awaiting_admin'=>\App\Support\StaffAlerts::role('admin',$title,$path,$previousStatus==='assistant_revision'?'resubmitted':'submissions'),
     'assistant_revision'=>\App\Support\StaffAlerts::role('assistant',$title,$path,'feedback'),
-    default=>\App\Support\StaffAlerts::account($q->user,$title,$path,match($v['status']){
-     'needs_revision'=>$role==='assistant'?'report_returned':'feedback',
-     'approved'=>'report_acknowledged',
+    default=>\App\Support\StaffAlerts::account($q->user,$title,$path,match(true){
+     $v['status']==='approved'=>'report_acknowledged',
+     $q->user->role==='cvu_head'=>'report_feedback',
+     $v['status']==='needs_revision'&&$role==='assistant'=>'report_returned',
      default=>'feedback',
     },$v['review_note']??''),
    };
@@ -748,7 +1073,7 @@ class StaffPortalController extends Controller
  }
  public function organizationMember(Request $r,Organization $organization){$this->only($r,'slu_head');$v=$r->validate(['user_id'=>'required|exists:users,id','position'=>'required|in:Member,President,Vice President,Secretary,Treasurer,Auditor,Moderator']);$u=User::findOrFail($v['user_id']);abort_unless($u->account_type==='student'&&(!$u->organization_id||$u->organization_id===$organization->id),422);$u->update(['organization_id'=>$organization->id,'position'=>$v['position']]);$this->audit($r,'organization.member',$organization->name,$u->name.' '.$v['position']);return back()->with('success','Officer/member saved.');}
  public function event(Request $r,Event $event){
-  if($event->type==='seminar')return $this->updateSeminar($r,$event);
+  if($event->type==='seminar')return $r->boolean('seminar_form')?$this->seminar($r,$event):$this->updateSeminar($r,$event);
   $this->only($r,'slu_head');
   $v=$r->validate(['title'=>'required|string|max:150','description'=>'required|string|max:3000','venue'=>'required|string|max:120','starts_at'=>'required|date','ends_at'=>'required|date|after:starts_at','capacity'=>'required|integer|between:1,5000','status'=>'required|in:published,draft,cancelled,completed']);
   DB::transaction(function()use($r,$event,$v){
@@ -787,30 +1112,218 @@ class StaffPortalController extends Controller
   return response()->noContent();
  }
  private function updateSeminar(Request $r,Event $event){
-  $this->only($r,'cvu_head');$v=$r->validate(['title'=>'required|string|max:150','description'=>'required|string|max:3000','venue'=>'required|string|max:120','starts_at'=>'required|date','ends_at'=>'required|date|after:starts_at','capacity'=>'required|integer|between:1,5000','status'=>'required|in:published,draft,cancelled,completed']);
-  DB::transaction(function()use($r,$event,$v){
-   $e=Event::lockForUpdate()->findOrFail($event->id);$count=$e->attendances()->where('status','<>','cancelled')->count();$this->requireCondition($v['capacity']>=$count,422,'Capacity cannot be below existing registrations.');
-   if($v['status']==='completed')$this->requireCondition(\Carbon\Carbon::parse($v['ends_at'])->lte(now()),422,'A seminar cannot be completed before its end time.');
-   $changed=$e->title!==$v['title']||$e->venue!==$v['venue']||!$e->starts_at->equalTo(\Carbon\Carbon::parse($v['starts_at']))||!$e->ends_at->equalTo(\Carbon\Carbon::parse($v['ends_at']))||$e->status!==$v['status'];
-   $participants=$e->attendances()->where('status','<>','cancelled')->with('user')->get();$e->update($v);
-   if($v['status']==='cancelled'){
-    $e->attendances()->where('status','pending')->update(['status'=>'cancelled']);
-    ServiceRequest::where('kind','seminar')->where('details->event_id',$e->id)->whereNotIn('status',['approved','rejected','cancelled'])->update(['status'=>'cancelled','review_note'=>'The seminar was cancelled by the unit.','reviewed_by'=>$r->user()->id,'reviewed_at'=>now()]);
+  $this->only($r,'cvu_head');
+  $values=$r->validate([
+   'title'=>'required|string|max:150','description'=>'required|string|max:3000','venue'=>'required|string|max:120',
+   'starts_at'=>'required|date','ends_at'=>'required|date|after:starts_at','capacity'=>'required|integer|between:1,5000',
+   'status'=>'required|in:published,draft,cancelled,completed','session'=>'nullable|string|max:150',
+   'facilitator'=>'nullable|string|max:150','deadline'=>'nullable|date_format:Y-m-d|before_or_equal:starts_at',
+   'target_audience'=>'nullable|string|max:150',
+  ]);
+  $metadata=array_intersect_key($values,array_flip(['session','facilitator','deadline','target_audience']));
+  $this->saveSeminarChanges($r,$event,array_diff_key($values,$metadata),$metadata);
+  return back()->with('success','Seminar saved.');
+ }
+
+ public function cancelSeminar(Request $request,Event $event)
+ {
+  $this->only($request,'cvu_head');
+  abort_unless($event->type==='seminar',404);
+  $this->saveSeminarChanges($request,$event,['status'=>'cancelled']);
+  return back()->with('success','Seminar cancelled.');
+ }
+
+ public function notifySeminar(Request $request,Event $event)
+ {
+  $this->only($request,'cvu_head');
+  abort_unless($event->type==='seminar',404);
+  $message=$request->validate(['message'=>'required|string|max:1500'])['message'];
+  DB::transaction(function()use($request,$event,$message){
+   $seminar=Event::lockForUpdate()->findOrFail($event->id);
+   $this->requireCondition(in_array($seminar->status,['published','completed'],true),422,'Only published or completed seminars can notify participants.');
+   $participants=$this->seminarParticipants($seminar);
+   $this->requireCondition($participants->exists(),422,'There are no registered participants to notify.');
+   $participants->each(fn($student)=>\App\Support\StaffAlerts::account($student,'Seminar update: '.$seminar->title,
+    '/apply/seminar?event='.$seminar->id,message:$message));
+   $this->audit($request,'seminar.notify',(string)$seminar->id,$message);
+  });
+  return back()->with('success','Notification submitted for registered participants.');
+ }
+
+ private function seminarParticipants(Event $seminar)
+ {
+  return User::whereIn('id',$seminar->attendances()->where('status','<>','cancelled')->select('user_id'));
+ }
+
+ private function saveSeminarChanges(Request $request,Event $event,array $values,array $metadata=[]):void
+ {
+  DB::transaction(function()use($request,$event,$values,$metadata){
+   $e=Event::lockForUpdate()->findOrFail($event->id);
+   $e->fill($values);
+   if($metadata)$e->metadata=array_replace($e->metadata??[],$metadata);
+   if(isset($values['capacity'])){
+    $count=$e->attendances()->where('status','<>','cancelled')->count();
+    $this->requireCondition($e->capacity >= $count,422,'Capacity cannot be below existing registrations.');
    }
+   if($e->status==='completed')$this->requireCondition($e->ends_at->lte(now()),422,'A seminar cannot be completed before its end time.');
+   $changed=$e->isDirty(['title','venue','starts_at','ends_at','status','metadata']);
    if($changed){
     $title=$e->title.($e->status==='cancelled'?' has been cancelled.':' has been updated.');
     $path=$e->status==='published'?'/apply/seminar?event='.$e->id:'/apply/seminar';
-    foreach($participants as $a)\App\Support\StaffAlerts::account($a->user,$title,$path);
+    $this->seminarParticipants($e)->each(fn($student)=>\App\Support\StaffAlerts::account($student,$title,$path));
    }
-   $this->audit($r,'event.update',(string)$e->id);
-  });return back()->with('success','Seminar saved.');
+   $e->save();
+   if($e->status==='cancelled'){
+    $e->attendances()->where('status','pending')->update(['status'=>'cancelled']);
+    ServiceRequest::where('kind','seminar')->where('details->event_id',$e->id)->whereNotIn('status',['approved','rejected','cancelled'])->update(['status'=>'cancelled','review_note'=>'The seminar was cancelled by the unit.','reviewed_by'=>$request->user()->id,'reviewed_at'=>now()]);
+   }
+   $this->audit($request,'event.update',(string)$e->id);
+  });
  }
- public function seminar(Request $r){$this->only($r,'cvu_head');$v=$r->validate(['title'=>'required|string|max:150','description'=>'required|string|max:3000','venue'=>'required|string|max:120','starts_at'=>'required|date|after:now','ends_at'=>'required|date|after:starts_at','capacity'=>'required|integer|between:1,5000']);$e=Event::create([...$v,'type'=>'seminar','points'=>0]);$this->audit($r,'seminar.create',(string)$e->id);return back()->with('success','Seminar created.');}
- public function slots(Request $r){$this->only($r,'cvu_head');$v=$r->validate(['date'=>'required|date|after_or_equal:today','start'=>'required|date_format:H:i','end'=>'required|date_format:H:i|after:start','capacity'=>'required|integer|between:1,100','open'=>'nullable|boolean','note'=>'nullable|string|max:300']);$v['open']=$r->boolean('open');DB::transaction(function()use($r,$v){DB::table('settings')->insertOrIgnore(['key'=>'staff.clearance-slots','value'=>'[]']);$row=DB::table('settings')->where('key','staff.clearance-slots')->lockForUpdate()->first();$slots=json_decode($row->value,true)??[];$booked=ServiceRequest::where('kind','clearance')->whereIn('status',['pending','in_review','unit_approved','awaiting_admin','approved'])->where('details->appointment_date',$v['date'])->where('details->schedule',$v['start'])->lockForUpdate()->get()->count();abort_if($booked>$v['capacity'],422,'Capacity cannot be lower than existing bookings.');$slots[$v['date'].' '.$v['start']]=$v;$this->saveMetadata('clearance-slots',$slots);$this->audit($r,'clearance.slot',$v['date'].' '.$v['start']);});return back()->with('success','Availability saved.');}
+ public function seminar(Request $request, ?Event $draft = null)
+ {
+  $this->only($request,'cvu_head');
+  $dialog=$draft?'event-'.$draft->id:'create-event';
+  $form=$request->boolean('seminar_form');
+  $asDraft=$request->input('publication')==='draft';
+  $bag=$form?'seminarForm':'default';
+  $rules=[
+   'title'=>'required|string|max:150','description'=>'required|string|max:3000','venue'=>'required|string|max:120',
+   'capacity'=>'required|integer|between:1,5000','publication'=>'nullable|in:draft,published',
+   'category'=>['nullable',\Illuminate\Validation\Rule::in(Event::SEMINAR_CATEGORIES)],
+   'target_audience'=>'nullable|string|max:150','attendance_requirement'=>'nullable|in:required,optional',
+   'course'=>'nullable|string|max:100','year'=>['nullable',\Illuminate\Validation\Rule::in(Event::SEMINAR_YEARS)],
+   'supporting_material'=>'nullable|file|mimes:pdf,jpg,jpeg,png|max:10240',
+  ];
+  $rules+=$form?[
+   'seminar_date'=>'required|date_format:Y-m-d','start_time'=>'required|date_format:H:i',
+   'end_time'=>'required|date_format:H:i|after:start_time',
+   'deadline'=>'nullable|date_format:Y-m-d|before_or_equal:seminar_date'.($asDraft?'':'|after_or_equal:today'),
+  ]:[
+   'starts_at'=>'required|date|after:now','ends_at'=>'required|date|after:starts_at',
+  ];
+  if($form)$request->merge(['_dialog'=>$dialog]);
+  $validator=\Illuminate\Support\Facades\Validator::make($request->all(),$rules);
+  if($form&&!$asDraft)$validator->after(function($validation) use ($request){
+   if($validation->errors()->hasAny(['seminar_date','start_time']))return;
+   $start=\Carbon\Carbon::parse($request->input('seminar_date').' '.$request->input('start_time'));
+   if(!$start->isFuture())$validation->errors()->add('start_time','Choose a start date and time in the future.');
+  });
+  $values=$validator->validateWithBag($bag);
+  $schedule=$form?[
+   'starts_at'=>$values['seminar_date'].' '.$values['start_time'],
+   'ends_at'=>$values['seminar_date'].' '.$values['end_time'],
+  ]:array_intersect_key($values,array_flip(['starts_at','ends_at']));
+  $metadata=$form?[
+   'category'=>$values['category']??null,'deadline'=>$values['deadline']??null,'target_audience'=>$values['target_audience']??null,
+   'attendance_requirement'=>$values['attendance_requirement']??'required',
+   'courses'=>filled($values['course']??null)?[$values['course']]:[],
+   'years'=>filled($values['year']??null)?[$values['year']]:[],
+  ]:[];
+  $material=null;
+  $disk=Storage::disk('local');
+  if($file=$request->file('supporting_material')){
+   $path=$file->store('seminar-materials','local');
+   if(!$path)throw ValidationException::withMessages(['supporting_material'=>'The supporting material could not be saved.'])->errorBag($bag);
+   $material=['path'=>$path,'name'=>$file->getClientOriginalName()];
+  }
+  try{
+   $previous=DB::transaction(function()use($request,$draft,$values,$schedule,$asDraft,$metadata,$material){
+    $event=$draft?Event::lockForUpdate()->findOrFail($draft->id):new Event(['type'=>'seminar','points'=>0]);
+    abort_unless(!$draft||$event->status==='draft',409,'The seminar is no longer a draft.');
+    $oldMetadata=$event->metadata??[];
+    $event->fill(array_intersect_key($values,array_flip(['title','description','venue','capacity']))+$schedule+['status'=>$asDraft?'draft':'published']);
+    if($metadata||$material)$event->metadata=array_replace($oldMetadata,$metadata,$material?['material'=>$material]:[]);
+    $event->save();
+    $this->audit($request,$draft?'seminar.update':'seminar.create',(string)$event->id);
+    return $oldMetadata['material']['path']??null;
+   });
+  }catch(\Throwable $exception){
+   if($material)$disk->delete($material['path']);
+   throw $exception;
+  }
+  if($material&&$previous)$disk->delete($previous);
+  return back()->with('success',$asDraft?'Seminar draft saved.':'Seminar published.');
+ }
+ public function seminarMaterial(Request $request, Event $event)
+ {
+  $this->only($request,'cvu_head');
+  $file=$event->metadata['material']??[];
+  $disk=Storage::disk('local');
+  abort_unless($event->type==='seminar'&&isset($file['path'],$file['name'])&&$disk->exists($file['path']),404);
+  return $disk->download($file['path'],$file['name'],['X-Content-Type-Options'=>'nosniff']);
+ }
+ public function slots(Request $request)
+ {
+  $this->only($request,'cvu_head');
+  $slot=$request->validate([
+   'date'=>'required|date_format:Y-m-d|after_or_equal:today','start'=>'required|date_format:H:i',
+   'end'=>'required|date_format:H:i|after:start','capacity'=>'required|integer|between:1,100',
+   'open'=>'nullable|boolean','note'=>'nullable|string|max:300','slot_key'=>'nullable|date_format:Y-m-d H:i',
+  ]);
+  $oldKey=$slot['slot_key']??null;
+  unset($slot['slot_key']);
+  $slot['open']=$request->boolean('open');
+  $key=$slot['date'].' '.$slot['start'];
+  DB::transaction(function()use($request,$slot,$key,$oldKey){
+   $this->lockClearanceSlots();
+   $slots=$this->metadata('clearance-slots');
+   if($oldKey&&$oldKey!==$key){
+    abort_unless(isset($slots[$oldKey]),404);
+    [$oldDate,$oldTime]=explode(' ',$oldKey,2);
+    $this->requireCondition(!$this->clearanceSlotHasBookings($oldDate,$oldTime),422,'The date and start time cannot change while the slot has bookings.');
+    $this->requireCondition(!isset($slots[$key]),422,'A slot already exists at the selected date and start time.');
+    unset($slots[$oldKey]);
+   }elseif($oldKey){
+    abort_unless(isset($slots[$oldKey]),404);
+   }elseif($request->boolean('availability_form')){
+    $this->requireCondition(!isset($slots[$key]),422,'A slot already exists at the selected date and start time.');
+   }
+   $booked=ServiceRequest::where('kind','clearance')->whereNotIn('status',['cancelled','rejected'])
+    ->where('details->appointment_date',$slot['date'])->where('details->schedule',$slot['start'])->count();
+   $this->requireCondition($booked<=$slot['capacity'],422,'Capacity cannot be lower than existing bookings.');
+   $slots[$key]=$slot;
+   $this->saveMetadata('clearance-slots',$slots);
+   $this->audit($request,'clearance.slot',$key);
+  });
+  $response=$request->boolean('availability_form')
+   ? redirect(url()->query('/workspace/clearance',['tab'=>'availability','appointment_date'=>$slot['date']])):back();
+  return $response->with('success','Availability saved.');
+ }
+
+ private function clearanceSlotHasBookings(string $date,string $time):bool
+ {
+  return ServiceRequest::where('kind','clearance')->whereNotIn('status',['cancelled','rejected'])
+   ->where('details->appointment_date',$date)->where('details->schedule',$time)->exists();
+ }
+
+ public function closeClearanceDay(Request $request)
+ {
+  $this->only($request,'cvu_head');
+  $date=$request->validate(['appointment_date'=>'required|date_format:Y-m-d|after_or_equal:today'])['appointment_date'];
+  DB::transaction(function()use($request,$date){
+   $this->lockClearanceSlots();
+   $slots=$this->metadata('clearance-slots');
+   $changed=false;
+   foreach($slots as &$slot){
+    if($slot['date']===$date&&($slot['open']??false)){
+     $slot['open']=false;
+     $changed=true;
+    }
+   }
+   unset($slot);
+   if($changed){
+    $this->saveMetadata('clearance-slots',$slots);
+    $this->audit($request,'clearance.day_closed',$date);
+   }
+  });
+  return redirect(url()->query('/workspace/clearance',['tab'=>'availability','appointment_date'=>$date]))
+   ->with('success','New bookings are closed for the selected day.');
+ }
  public function settings(Request $r)
  {
   $user=$r->user();
-  $unitSettings=in_array($user->role,['sfu_head','slu_head'],true);
+  $unitSettings=in_array($user->role,['cvu_head','sfu_head','slu_head'],true);
   $action=$unitSettings?$r->input('save'):null;
   $defaults=['theme'=>'required|in:Light,Dark','date_format'=>'required|in:mm/dd/yyyy,dd/mm/yyyy','time_format'=>'required|in:12,24'];
   $password=['current_password'=>'nullable|required_with:password|current_password','password'=>'nullable|confirmed|min:12'];
@@ -827,7 +1340,7 @@ class StaffPortalController extends Controller
     throw ValidationException::withMessages(['two_factor'=>'Verify your email before enabling two-step verification.']);
    }
    $alerts=$values['alerts']??[];
-   if($user->role==='slu_head')$alerts=array_replace($user->preferences['alerts']??[],$alerts);
+   if(in_array($user->role,['cvu_head','slu_head'],true))$alerts=array_replace($user->preferences['alerts']??[],$alerts);
    $user->preferences=[...($user->preferences??[]),...array_intersect_key($values,$defaults),
     'email'=>$r->boolean('email'),'in_app'=>$r->boolean('in_app'),'alerts'=>$alerts,
    ];
@@ -850,7 +1363,76 @@ class StaffPortalController extends Controller
   });
   return back()->with('success','Scoring rules saved.')->with('scoring_rules_saved',true);
  }
- public function assignment(Request $r){$this->only($r,'cvu_head');\App\Support\StaffDrafts::assertOwned($r->user(),'assignment',$r->input('draft_id'));$schedule=$r->validate(['start_date'=>'required|date','target_date'=>'required|date|after_or_equal:start_date','duty_start'=>'required|date_format:H:i','duty_end'=>'required|date_format:H:i|after:duty_start']);$r->merge(['note'=>trim(($r->note??'')."\nStart: ".$schedule['start_date']."; Target: ".$schedule['target_date']."; Duty: ".$schedule['duty_start'].' - '.$schedule['duty_end'])]);$response=app(StaffController::class)->assignment($r);\App\Support\StaffDrafts::consume($r->user(),'assignment',$r->input('draft_id'));return $response;}
+ public function assignmentForm(Request $request)
+ {
+  $this->only($request,'cvu_head');
+  $input=$request->validate(['draft'=>'nullable|uuid','complaint'=>'nullable|integer|min:1']);
+  $draft=StaffDrafts::find($request->user(),'assignment',$input['draft']??null);
+  $complaint=isset($input['complaint'])
+   ? ServiceRequest::where('kind','complaint')->where('status','approved')->findOrFail($input['complaint']) : null;
+  $fields=$draft['fields']??[];
+  $student=$this->findAssignmentStudent(old('student_number',$fields['student_number']??null));
+  if(!isset($fields['student_number'])&&!$request->session()->hasOldInput('student_number')&&isset($fields['user_id'])){
+   $student=User::where('account_type','student')->find($fields['user_id']);
+   $fields['student_number']=$student?->student_id ?: $student?->username;
+  }
+  return view('workspace.community-assignment-form',[
+   'page'=>'community','menus'=>self::menus('cvu_head'),'title'=>'Assign Community Service',
+   'description'=>'Record a student’s service requirements, deployment, and duty schedule.',
+   'breadcrumb'=>['label'=>'Community Service','url'=>url('/workspace/community'),'current'=>'Add Student'],
+   'draft'=>$draft,'fields'=>$fields,'student'=>$student,'complaint'=>$complaint,'communityHourLimits'=>CommunityServiceHours::limits(),
+  ]);
+ }
+
+ public function assignmentStudent(Request $request)
+ {
+  $this->only($request,'cvu_head');
+  $input=$request->validate(['student_number'=>'required|string|max:120']);
+  $student=$this->findAssignmentStudent($input['student_number']);
+  abort_unless($student,404,'No student matches that ID.');
+  return response()->json($student->only(['name','course','year_level']));
+ }
+
+ private function findAssignmentStudent(?string $number): ?User
+ {
+  if(blank($number))return null;
+  $reference=Str::lower(trim($number));
+  $students=User::where('account_type','student');
+  return (clone $students)->whereRaw('LOWER(TRIM(student_id)) = ?',[$reference])->first()
+   ?? $students->where(fn($q)=>$q->whereNull('student_id')->orWhere('student_id',''))
+    ->whereRaw('LOWER(username) = ?',[$reference])->first();
+ }
+
+ public function assignment(Request $request)
+ {
+  $this->only($request,'cvu_head');
+  $input=$request->validate([
+   'draft_id'=>'nullable|uuid','student_number'=>'sometimes|required|string|max:120',
+   'decision'=>'nullable|string|max:1000','start_date'=>'required|date','target_date'=>'required|date|after_or_equal:start_date',
+   'duty_start'=>'required|date_format:H:i','duty_end'=>'required|date_format:H:i|after:duty_start',
+  ]);
+  if(isset($input['student_number'])){
+   $student=$this->findAssignmentStudent($input['student_number']);
+   if(!$student)throw ValidationException::withMessages(['student_number'=>'No student matches that ID.']);
+   $request->merge(['user_id'=>$student->id]);
+  }
+  $note=$request->input('note');
+  $request->validate(['note'=>'nullable|string|max:3000']);
+  $schedule='Start: '.$input['start_date'].'; Target: '.$input['target_date'].'; Duty: '.$input['duty_start'].' - '.$input['duty_end'];
+  $request->merge(['note'=>trim($note."\n".$schedule)]);
+  $response=app(StaffController::class)->assignment($request,$input['decision']??null,$input['draft_id']??null);
+  return $request->boolean('assignment_page')
+   ? redirect('/workspace/community')->with('success','Community service record created.') : $response;
+ }
+
+ public function assignmentRecord(Request $request, Assignment $assignment)
+ {
+  $this->only($request,'cvu_head');
+  $record=$this->metadata('assignment-support.'.$assignment->id);
+  $disk=Storage::disk('local');
+  abort_unless(isset($record['path'],$record['name'])&&$disk->exists($record['path']),404);
+  return $disk->download($record['path'],$record['name'],['X-Content-Type-Options'=>'nosniff']);
+ }
  private function communityOverview(Request $request, Collection $assignments, array $filters): array
  {
   $linkedTickets=$assignments->flatMap(fn($assignment)=>$assignment->complaintReferences())->unique()->flip();
@@ -869,7 +1451,7 @@ class StaffPortalController extends Controller
   });
   $archive=$request->boolean('archive');
   $new=!$archive&&($filters['tab']??null)==='new';
-  $rows=$new?$cases->map(fn($case)=>['record'=>null,'user'=>$case->user,'source'=>'Complaint','status'=>'awaiting-assignment',
+  $rows=$new?$cases->map(fn($case)=>['record'=>null,'request_id'=>$case->id,'user'=>$case->user,'source'=>'Complaint','status'=>'awaiting-assignment',
    'reference'=>$case->ticket,'minutes'=>0,'required'=>null,'case'=>$case->complaintType()])
    :$records->filter(fn($row)=>($row['status']==='completed')===$archive);
   $search=Str::lower(trim($filters['search']??''));

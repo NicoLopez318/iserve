@@ -7,10 +7,10 @@ use Illuminate\Support\Str;
 
 final class StaffAlerts
 {
-    public static function role(string $role, string $title, string $path, string $category = 'submissions', ?int $except = null): void
+    public static function role(string $role, string $title, string $path, string $category = 'submissions', ?int $except = null, string $message = ''): void
     {
         User::where('role', $role)->when($except !== null, fn ($query) => $query->whereKeyNot($except))
-            ->each(fn (User $user) => self::account($user, $title, $path, $category));
+            ->each(fn (User $user) => self::account($user, $title, $path, $category, $message));
     }
 
     public static function account(User $user, string $title, string $path, string $category = 'feedback', string $message = ''): void
@@ -19,7 +19,8 @@ final class StaffAlerts
         $alerts = $preferences['alerts'] ?? [];
         $fallback = match ($category) {
             'report_returned', 'report_acknowledged' => $alerts['feedback'] ?? true,
-            'proposals', 'event_updates', 'organization_reports' => $alerts['submissions'] ?? true,
+            'report_feedback' => $alerts['report_returned'] ?? $alerts['feedback'] ?? true,
+            'proposals', 'event_updates', 'organization_reports', 'clearance_appointments' => $alerts['submissions'] ?? true,
             'event_resubmitted' => $alerts['event_updates'] ?? $alerts['resubmitted'] ?? true,
             default => true,
         };

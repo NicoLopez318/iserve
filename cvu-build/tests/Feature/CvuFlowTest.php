@@ -69,7 +69,7 @@ class CvuFlowTest extends TestCase {
   $student=$this->person(data:['values_verified_at'=>now()]);
   $this->record($student);
   $head=$this->person('cvu_head',['account_type'=>'employee']);
-  $muted=$this->person('cvu_head',['account_type'=>'employee','preferences'=>['alerts'=>['submissions'=>false]]]);
+  $muted=$this->person('cvu_head',['account_type'=>'employee','preferences'=>['alerts'=>['submissions'=>true,'community_service_updates'=>false]]]);
   $photo=base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a17kAAAAASUVORK5CYII=');
 
   $this->travelTo(now()->setTime(23,55));

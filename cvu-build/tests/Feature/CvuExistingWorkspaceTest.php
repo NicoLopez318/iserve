@@ -61,7 +61,11 @@ class CvuExistingWorkspaceTest extends TestCase {
  }
  public function test_existing_staff_slots_connect_to_student_clearance_and_review_chain():void {
   $head=$this->user('cvu_head');$u=$this->user();$date=now()->addDay()->toDateString();$this->actingAs($head)->post('/test-staff/slots',['date'=>$date,'start'=>'10:00','end'=>'11:00','capacity'=>1,'open'=>1])->assertRedirect();
+  $muted=$this->user('cvu_head');
+  $muted->update(['preferences'=>['alerts'=>['submissions'=>true,'clearance_appointments'=>false]]]);
   $this->actingAs($u)->get('/apply/clearance')->assertOk()->assertSee($date);$this->post('/cvu/submit/clearance',[...$this->identity($u),'details'=>['appointment_slot'=>$date.' 10:00']])->assertRedirect();$q=ServiceRequest::firstOrFail();
+  $this->assertSame(1,$head->notifications()->count());
+  $this->assertSame(0,$muted->notifications()->count());
   $other=$this->user();$this->actingAs($other)->postJson('/cvu/submit/clearance',[...$this->identity($other),'details'=>['appointment_slot'=>$date.' 10:00']])->assertUnprocessable();
   $this->actingAs($head)->post('/test-staff/review/'.$q->id,['status'=>'unit_approved','review_note'=>'Identity and hymn have been verified.','identity_verified'=>1,'hymn_completed'=>1])->assertRedirect();
   foreach([[$this->user('assistant'),'awaiting_admin'],[$this->user('admin'),'approved']] as [$actor,$status])$this->actingAs($actor)->post('/test-staff/review/'.$q->id,['status'=>$status,'review_note'=>'Clearance reviewed by the office.'])->assertRedirect();

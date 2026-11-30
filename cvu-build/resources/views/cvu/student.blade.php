@@ -7,6 +7,10 @@
 @php($joined=$e->attendances->isNotEmpty())
 @php($registrationClosed=!empty($e->metadata['deadline'])&&now()->gt(Carbon\Carbon::parse($e->metadata['deadline'])->endOfDay()))
 <article class="seminar-offer"><div class="seminar-poster"><small>Urdaneta City University<br>Center for Student Leadership and Development<br>Character & Values</small><h2>{{ $e->title }}</h2><strong>{{ $e->starts_at->format('M j, Y') }}</strong><p>{{ $e->description }}</p><p>{{ $e->venue }}</p></div>
+@if(filled($e->metadata['category'] ?? null))<p>Category · {{ $e->metadata['category'] }}</p>@endif
+@if(filled($e->metadata['target_audience'] ?? null))<p>Target audience · {{ $e->metadata['target_audience'] }}</p>@endif
+@if(filled($e->metadata['attendance_requirement'] ?? null))<p>Attendance · {{ ucfirst($e->metadata['attendance_requirement']) }}</p>@endif
+@if(isset($e->metadata['material']['name']))<p><a href="{{ route('cvu.seminars.material',$e) }}">Download supporting material</a></p>@endif
 @if($joined)
 <p class="notice" role="status">You have joined this seminar. Attendance status: {{ str_replace('_',' ',$e->attendances->first()->status) }}.</p>
 @elseif($registrationClosed||$e->registration_count >= $e->capacity)

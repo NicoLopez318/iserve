@@ -93,14 +93,38 @@ class StaffController extends Controller {
    );
   });return back()->with('success','Review saved. Notifications follow the applicant’s preferences.');
  }
- public function assignment(Request $r){
-  $this->office($r,'cvu_head');$v=$r->validate(['user_id'=>'required|exists:users,id','offense'=>'required|string|max:200','severity'=>'required|in:Minor,Major','department'=>'required|string|max:120','supervisor'=>'required|string|max:120','required_hours'=>'required|integer|between:1,500','note'=>'nullable|string|max:3000']);
+ public function assignment(Request $r, ?string $decision=null, ?string $draftId=null){
+  $this->office($r,'cvu_head');$v=$r->validate(['user_id'=>'required|exists:users,id','offense'=>'required|string|max:200','severity'=>'required|in:Minor,Major','department'=>'required|string|max:120','supervisor'=>'required|string|max:120','required_hours'=>'required|integer|between:1,500','note'=>'nullable|string|max:3200','supporting_record'=>'nullable|file|mimes:pdf,jpg,jpeg,png|max:10240']);
   \App\Support\CommunityServiceHours::validate($v['severity'],(int)$v['required_hours']);
-  DB::transaction(function()use($r,$v){
-   $user=User::lockForUpdate()->findOrFail($v['user_id']);$this->requireCondition($user->account_type==='student',422);
-   unset($v['required_hours']);$a=Assignment::create([...$v,'record_number'=>'CV-'.now()->format('Y').'-'.strtoupper(Str::random(6)),'required_minutes'=>$r->integer('required_hours')*60]);
-   $this->audit($r,'assignment.create',$a->record_number);
-  });return back()->with('success','Community service record created.');
+  $disk=Storage::disk('local');
+  $support=[];
+  try{
+   $draftPath=DB::transaction(function()use($r,$v,$decision,$draftId,$disk,&$support){
+    $draftSupport=\App\Support\StaffDrafts::find($r->user(),'assignment',$draftId,lock:true)['support']??[];
+    if($file=$r->file('supporting_record')){
+     $path=$file->store('assignment-records','local');
+     if(!$path)throw \Illuminate\Validation\ValidationException::withMessages(['supporting_record'=>'The supporting record could not be saved. Try uploading it again.']);
+     $support=['path'=>$path,'name'=>$file->getClientOriginalName()];
+    }elseif(isset($draftSupport['path'],$draftSupport['name'])){
+     if(!$disk->exists($draftSupport['path'])){
+      throw \Illuminate\Validation\ValidationException::withMessages(['supporting_record'=>'The draft file is unavailable. Upload the supporting record again.']);
+     }
+     $support=$draftSupport;
+    }
+    $user=User::lockForUpdate()->findOrFail($v['user_id']);$this->requireCondition($user->account_type==='student',422);
+    unset($v['required_hours'],$v['supporting_record']);
+    $a=Assignment::create([...$v,'record_number'=>'CV-'.now()->format('Y').'-'.strtoupper(Str::random(6)),'required_minutes'=>$r->integer('required_hours')*60]);
+    if(filled($decision)||$support)DB::table('settings')->insert(['key'=>'staff.assignment-support.'.$a->id,'value'=>json_encode($support+['decision'=>$decision],JSON_THROW_ON_ERROR)]);
+    $this->audit($r,'assignment.create',$a->record_number);
+    \App\Support\StaffDrafts::consume($r->user(),'assignment',$draftId);
+    return $draftSupport['path']??null;
+   });
+  }catch(\Throwable $exception){
+   if($r->hasFile('supporting_record')&&isset($support['path']))$disk->delete($support['path']);
+   throw $exception;
+  }
+  if($draftPath&&$draftPath!==($support['path']??null))$disk->delete($draftPath);
+  return back()->with('success','Community service record created.');
  }
  public function attendance(Request $r,Attendance $attendance){
   $this->office($r,$attendance->assignment_id||$attendance->event?->type==='seminar'?'cvu_head':'slu_head');$r->validate(['status'=>'required|in:approved,rejected','review_note'=>'required|string|min:5|max:1000']);

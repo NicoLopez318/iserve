@@ -28,6 +28,34 @@ class ServiceRequest extends Model {
   'unit_approved'=>'Verified','awaiting_admin'=>'Under Admin Review','approved'=>'Approved',
   'pending_release'=>'Pending Release','released'=>'Released','rejected'=>'Declined','cancelled'=>'Cancelled',
  ];
+ public const CLEARANCE_APPOINTMENT_STATUSES=[
+  'pending'=>'Pending','confirmed'=>'Confirmed','awaiting_requirements'=>'Awaiting Requirements',
+  'under_review'=>'Under Review','completed'=>'Completed','cancelled'=>'Cancelled','rejected'=>'Rejected',
+ ];
+
+ public function clearanceAppointmentStatus():string
+ {
+  return match($this->status){
+   'approved'=>'completed',
+   'needs_revision'=>'awaiting_requirements',
+   'unit_approved','awaiting_admin'=>'under_review',
+   'cancelled','rejected'=>$this->status,
+   default=>($this->details['appointment_status']??null)==='confirmed'?'confirmed':'pending',
+  };
+ }
+
+ public function scopeWithClearanceAppointmentStatus(Builder $query,string $status):Builder
+ {
+  return match($status){
+   'pending'=>$query->whereIn('status',['pending','in_review'])->where(fn($q)=>$q->whereNull('details->appointment_status')
+    ->orWhere('details->appointment_status','<>','confirmed')),
+   'confirmed'=>$query->whereIn('status',['pending','in_review'])->where('details->appointment_status','confirmed'),
+   'completed'=>$query->where('status','approved'),
+   'awaiting_requirements'=>$query->where('status','needs_revision'),
+   'under_review'=>$query->whereIn('status',['unit_approved','awaiting_admin']),
+   default=>$query->where('status',$status),
+  };
+ }
  public const PROPOSAL_CHECKLIST=[
   'Pre-Activity'=>['pre_intent','pre_matrix','pre_evaluation','pre_resolution','pre_budget'],
   'Post-Activity'=>['post_documentation','post_narrative','post_evaluation','post_financial','post_attendance'],

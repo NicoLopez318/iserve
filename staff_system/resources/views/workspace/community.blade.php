@@ -1,6 +1,6 @@
 <div class="cvu-community-page cvu-record-list">
     <div class="cvu-community-toolbar">
-        <button type="button" data-dialog="assign-student" class="cvu-record-action"><span aria-hidden="true">＋</span> Add Student</button>
+        <a href="{{ route('staff.community.assign') }}" class="cvu-record-action"><span aria-hidden="true">＋</span> Add Student</a>
         <a href="{{ request()->fullUrlWithQuery(['export' => 1]) }}" class="cvu-record-action cvu-community-outline">Export</a>
     </div>
     <section class="cvu-stat-grid" aria-label="Community service summary">
@@ -69,8 +69,7 @@
                                     <td><strong>{{ $row['user']->name }}</strong></td>
                                     <td class="cvu-record-muted">{{ $row['user']->student_id ?: '—' }}</td>
                                     <td>{{ $row['case'] ?: '—' }}</td>
-                                    <td><button type="button" class="cvu-record-action" data-dialog="assign-student"
-                                        data-draft="{{ json_encode(['fields' => ['offense' => 'Complaint '.$row['reference']]]) }}">Assign</button></td>
+                                    <td><a class="cvu-record-action" href="{{ route('staff.community.assign', ['complaint' => $row['request_id']]) }}">Assign</a></td>
                                 </tr>
                             @else
                                 <tr>

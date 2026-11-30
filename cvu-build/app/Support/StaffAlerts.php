@@ -18,7 +18,8 @@ final class StaffAlerts
         $preferences = $user->preferences ?? [];
         $alerts = $preferences['alerts'] ?? [];
         $fallback = match ($category) {
-            'proposals', 'event_updates', 'organization_reports' => $alerts['submissions'] ?? true,
+            'proposals', 'event_updates', 'organization_reports', 'clearance_appointments', 'community_service_updates' => $alerts['submissions'] ?? true,
+            'community_service_resubmitted' => $alerts['community_service_updates'] ?? $alerts['resubmitted'] ?? true,
             'event_resubmitted' => $alerts['event_updates'] ?? $alerts['resubmitted'] ?? true,
             default => true,
         };
