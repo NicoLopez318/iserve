@@ -54,7 +54,14 @@
     <section class="proposal-document-group">
         @unless($completionReport)<h4>{{ $group }}</h4>@endunless
         @forelse($documents as $key => $label)
-            @php($filename = is_array($files[$key]) ? ($files[$key]['name'] ?? $label) : basename($files[$key]))
+            @php
+                $path = $item->attachmentPath($key);
+                $filename = is_array($files[$key]) ? ($files[$key]['name'] ?? $label) : basename($files[$key] ?? '');
+                $isImage = $path && in_array(strtolower(pathinfo($path, PATHINFO_EXTENSION)), ['png', 'jpg', 'jpeg'], true);
+            @endphp
+            @if($isImage)
+                @include('workspace.membership-image-preview')
+            @endif
             <a class="file" href="{{ url('/requests/'.$item->id.'/files/'.rawurlencode($key)) }}">
                 <span><strong>{{ $label }}</strong><small>{{ $filename }}</small></span><small>Download</small>
             </a>

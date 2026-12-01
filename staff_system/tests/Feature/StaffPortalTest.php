@@ -134,6 +134,32 @@ class StaffPortalTest extends TestCase {
   $this->assertSame('Overdue report: Admin review',$admin->notifications()->sole()->data['title']);
   $this->assertSame(0,$muted->notifications()->count());
  }
+ public function test_admin_can_preview_screenshots_in_proposal_and_completion_report_dialogs():void
+ {
+  Storage::fake('local');
+  $png=base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a17kAAAAASUVORK5CYII=');
+  Storage::put('requests/screenshot.png',$png);
+  Storage::put('requests/report.pdf',"%PDF-1.4\n");
+  $admin=$this->actor('admin');
+  $student=$this->actor('student');
+  foreach(['Proposal'=>false,'Completion Report'=>true] as $label=>$completion){
+   $submission=ServiceRequest::create(['user_id'=>$student->id,'ticket'=>uniqid('ACT-'),'kind'=>'activity',
+    'details'=>['title'=>$label.' screenshot test','completion_report'=>$completion],
+    'files'=>['pre_screenshot'=>['path'=>'requests/screenshot.png','name'=>'screenshot.png'],'document'=>'requests/report.pdf'],
+   ]);
+   $files='/requests/'.$submission->id.'/files/';
+   $preview=$files.'pre_screenshot/preview';
+   $this->actingAs($admin)->get('/workspace/leadership?review='.$submission->id)->assertOk()
+    ->assertSeeText($label.' Details')->assertSeeText('Preview screenshot.png')->assertSee($preview)
+    ->assertSee($files.'document')->assertDontSee($files.'document/preview');
+   $image=$this->get($preview)->assertOk()->assertHeader('Content-Type','image/png')
+    ->assertHeader('X-Content-Type-Options','nosniff');
+   $this->assertSame($png,$image->streamedContent());
+   $this->get($files.'document/preview')->assertNotFound();
+   $this->actingAs($student)->get($preview)->assertForbidden();
+  }
+ }
+
  public function test_membership_images_can_be_reviewed_inline_by_authorized_staff():void {
   Storage::fake('local');
   $image=base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a17kAAAAASUVORK5CYII=');

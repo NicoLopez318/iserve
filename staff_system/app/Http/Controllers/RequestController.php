@@ -118,7 +118,7 @@ class RequestController extends Controller {
  }
  public function imagePreview(Request $r,ServiceRequest $serviceRequest,string $key){
   $file=$this->attachment($r,$serviceRequest,$key);
-  abort_unless($serviceRequest->kind==='leadership',404);
+  abort_unless(in_array($serviceRequest->kind,['leadership','activity'],true),404);
   $mime=Storage::mimeType($file['path']);
   abort_unless(in_array($mime,['image/jpeg','image/png'],true),404);
   return $this->inlineAttachment($file,$mime);
