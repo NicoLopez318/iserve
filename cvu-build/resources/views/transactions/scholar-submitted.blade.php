@@ -7,5 +7,6 @@
 <p>You will be notified once your application has been evaluated.</p>
 <svg class="scholar-success-check" viewBox="0 0 64 64" width="64" height="64" aria-hidden="true"><circle cx="32" cy="32" r="27" fill="none" stroke="currentColor" stroke-width="7"/><path d="m19 32 9 9 17-18" fill="none" stroke="currentColor" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg>
 <a class="scholar-done" href="/">Done</a>
+<a class="scholar-done" href="/notifications">View Notifications</a>
 </section></main>
 </body></html>

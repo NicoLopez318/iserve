@@ -29,16 +29,25 @@
     </div>
     <div class="table-wrap">
         <table>
-            <thead><tr><th scope="col">Event</th><th scope="col">Venue</th><th scope="col">Ended</th></tr></thead>
+            <thead><tr><th scope="col">Event</th><th scope="col">Venue</th><th scope="col">Ended</th><th scope="col">Your participation</th></tr></thead>
             <tbody>
                 @forelse($archivedEvents as $event)
+                    @php($a = $attendances->firstWhere('event_id', $event->id))
                     <tr id="event-{{ $event->id }}">
                         <td>{{ $event->title }}</td>
                         <td>{{ $event->venue }}</td>
                         <td><time datetime="{{ $event->ends_at->toIso8601String() }}">{{ $event->ends_at->format('M j, Y, g:i A') }}</time></td>
+                        <td>
+                            @if($a && $event->type === 'leadership')
+                                @include('portal.event-rewards')
+                                @include('portal.event-task')
+                            @else
+                                <span class="muted">—</span>
+                            @endif
+                        </td>
                     </tr>
                 @empty
-                    <tr><td colspan="3" class="empty">No completed events yet.</td></tr>
+                    <tr><td colspan="4" class="empty">No completed events yet.</td></tr>
                 @endforelse
             </tbody>
         </table>
@@ -65,12 +74,17 @@
 </section>
 @elseif($page==='events')
 <div class="section-heading"><h2>Events & Activities</h2>@if($portal==='leadership')<a class="btn secondary" href="/portal/leadership/archives#event-archive">Event Archive</a>@endif</div>
-@forelse($events as $event)@php($a=$attendances->firstWhere('event_id',$event->id))<section class="panel event-card" id="event-{{ $event->id }}"><div class="event-date"><b>{{ $event->starts_at->format('d') }}</b><span>{{ $event->starts_at->format('M') }}</span></div><div class="event-content"><span class="eyebrow">{{ $event->type }} · {{ $event->points }} EXP</span><h2>{{ $event->title }}</h2><p>{{ $event->description }}</p><p>{{ $event->venue }} · {{ $event->starts_at->format('M j, Y · g:i A') }}–{{ $event->ends_at->format('g:i A') }}</p>
+@forelse($events as $event)@php($a=$attendances->firstWhere('event_id',$event->id))<section class="panel event-card" id="event-{{ $event->id }}"><div class="event-date"><b>{{ $event->starts_at->format('d') }}</b><span>{{ $event->starts_at->format('M') }}</span></div><div class="event-content"><span class="eyebrow">{{ $event->type }}@if($portal !== 'leadership' || $event->type !== 'leadership') · {{ $event->points }} EXP @endif</span><h2>{{ $event->title }}</h2><p>{{ $event->description }}</p><p>{{ $event->venue }} · {{ $event->starts_at->format('M j, Y · g:i A') }}–{{ $event->ends_at->format('g:i A') }}</p>
+@if($portal === 'leadership' && $event->type === 'leadership') @include('portal.event-rewards') @endif
 @if(!$a)<form method="post" action="/events/{{ $event->id }}" data-confirm="Are you sure you want to attend this event?">@csrf<input type="hidden" name="action" value="join"><button class="btn orange" @disabled($event->starts_at->isPast()||$event->attendances()->count()>=$event->capacity)>Join Event</button></form>
 @else
 @include('portal.event-clock')
+@if($event->type === 'leadership')
+@include('portal.event-task')
+@else
 @if($a->time_out&&in_array($a->status,['awaiting_reflection','rejected']))<form method="post" action="/events/{{ $event->id }}">@csrf<input type="hidden" name="action" value="reflection"><label>Event Reflection<textarea name="reflection" minlength="30" rows="3" required>{{ old('reflection',$a->reflection) }}</textarea></label><button class="btn orange">Submit Reflection</button></form>@elseif($a->reflection)<p>{{ $a->reflection }}</p>@endif
 @if($a->review_note)<p class="muted">Staff note: {{ $a->review_note }}</p>@endif
+@endif
 @endif</div></section>@empty<section class="panel"><p class="empty">No upcoming events. Check back later.</p></section>@endforelse
 @elseif(in_array($page,['organization','members']))
 <section class="panel organization-hero">

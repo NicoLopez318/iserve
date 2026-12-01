@@ -11,4 +11,7 @@
             <img src="{{ $preview }}" alt="Time {{ $side }} photo" width="80" height="64" loading="lazy">
         </a>
     @endif
+    @if($side === 'in' && $record->event_id && ($location = $record->check_in_location))
+        <small class="muted">Check-in location {{ $location['latitude'] }}, {{ $location['longitude'] }} (±{{ $location['accuracy_m'] }} m)</small>
+    @endif
 </td>

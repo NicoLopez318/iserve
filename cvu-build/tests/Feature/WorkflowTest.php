@@ -217,11 +217,13 @@ class WorkflowTest extends TestCase {
   $this->assertSame('pending',$report->fresh()->status);
  }
  public function test_auth_registration_login_logout_and_no_role_escalation():void{
+  $this->get('/login')->assertOk()->assertSeeText('Email or Username')->assertDontSee('name="role"',false);
   Mail::fake();$this->post('/register',['email'=>'new@example.test','username'=>'newstudent','password'=>'TestPassword!123','password_confirmation'=>'TestPassword!123','role'=>'admin'])->assertRedirect('/email/verify');
   $u=User::where('email','new@example.test')->first();$this->assertSame('student',$u->role);$this->assertNull($u->email_verified_at);$this->assertAuthenticatedAs($u);
   $this->post('/logout')->assertRedirect('/login');$this->assertGuest();
   $this->post('/login',['login'=>'newstudent','password'=>'wrong'])->assertSessionHasErrors('login');
-  $this->post('/login',['login'=>'newstudent','password'=>'TestPassword!123'])->assertRedirect('/email/verify');
+  $this->post('/login',['login'=>'newstudent','password'=>'TestPassword!123','role'=>'admin'])->assertRedirect('/email/verify');
+  $this->assertAuthenticatedAs($u);
  }
  public function test_student_can_recover_from_failed_verification_delivery_and_submit_after_verification():void {
   \Illuminate\Support\Facades\Event::listen(NotificationSending::class,function(NotificationSending $event){
@@ -294,6 +296,11 @@ class WorkflowTest extends TestCase {
    $this->get($page)->assertOk()
     ->assertSeeInOrder(['Scholarship discount eligibility','Form 137 or Form 138','81%','View UCU’s requirements for each grant','<form method="post"'],false);
   }
+  $application=$this->request(User::findOrFail(auth()->id()),'scholarship');
+  $this->get('/scholar/submitted/'.$application->id)->assertOk()->assertSee('href="/notifications"',false);
+  $reason='The application does not meet eligibility requirements.';
+  $application->update(['status'=>'rejected','review_note'=>$reason]);
+  $this->get('/requests/'.$application->id)->assertOk()->assertSeeText('Reason for denial')->assertSeeText($reason);
  }
  public function test_review_transitions_office_isolation_and_notification():void{
   $u=$this->user();$q=$this->request($u,'scholarship');$wrong=$this->user('cvu_head');$this->actingAs($wrong)->post('/staff/requests/'.$q->id,['status'=>'approved','review_note'=>'Approved for scholarship','discount_rate'=>30])->assertForbidden();
@@ -312,10 +319,11 @@ class WorkflowTest extends TestCase {
  }
  public function test_community_hours_require_review_and_modules_unlock_from_verified_hours():void{
   Storage::fake('local');$u=$this->user();$a=$this->assignment($u);$this->actingAs($u);
+  $position=['latitude'=>15.978321,'longitude'=>120.557432,'location_accuracy'=>12.5];
   $this->post('/community/journal',['module'=>2,'answer'=>str_repeat('Learning ',10)])->assertSessionHasErrors('workflow');
-  $this->post('/community/clock',['action'=>'in','photo'=>$this->image()])->assertRedirect();
-  $this->post('/community/clock',['action'=>'in','photo'=>$this->image()])->assertSessionHasErrors('workflow');
-  $this->travel(2)->hours();$this->post('/community/clock',['action'=>'out','photo'=>$this->image()])->assertRedirect();$attendance=Attendance::first();$this->assertSame(0,$a->approvedMinutes());
+  $this->post('/community/clock',['action'=>'in','photo'=>$this->image()]+$position)->assertRedirect();
+  $this->post('/community/clock',['action'=>'in','photo'=>$this->image()]+$position)->assertSessionHasErrors('workflow');
+  $this->travel(2)->hours();$this->post('/community/clock',['action'=>'out','photo'=>$this->image()]+$position)->assertRedirect();$attendance=Attendance::first();$this->assertSame(0,$a->approvedMinutes());
   $staff=$this->user('cvu_head');$this->actingAs($staff)->post('/staff/attendance/'.$attendance->id,['status'=>'approved','review_note'=>'Verified duty attendance'])->assertRedirect();$this->assertGreaterThanOrEqual(120,$a->approvedMinutes());
   $this->post('/staff/assignments/'.$a->id.'/complete')->assertSessionHasErrors('workflow');
   $this->actingAs($u);foreach([1,2,3,4] as $module)$this->post('/community/journal',['module'=>$module,'answer'=>str_repeat('My service learning reflection. ',3)])->assertRedirect();
@@ -323,9 +331,11 @@ class WorkflowTest extends TestCase {
   $this->post('/staff/assignments/'.$a->id.'/complete')->assertRedirect();$this->assertSame('completed',$a->fresh()->status);
  }
  public function test_event_capacity_time_window_reflection_and_points_are_verified_once():void{
+  Storage::fake('local');
   $org=Organization::create(['name'=>'Events Organization']);$u=$this->user('student',['organization_id'=>$org->id]);$other=$this->user('student',['organization_id'=>$org->id]);$event=Event::create(['title'=>'Service Day','description'=>'Campus service activity','venue'=>'Campus','starts_at'=>now()->addHour(),'ends_at'=>now()->addHours(3),'capacity'=>1,'points'=>50]);
   $this->actingAs($u)->post('/events/'.$event->id,['action'=>'join'])->assertRedirect();$this->actingAs($other)->post('/events/'.$event->id,['action'=>'join'])->assertSessionHasErrors('workflow');
-  $this->actingAs($u)->post('/events/'.$event->id,['action'=>'in'])->assertSessionHasErrors('workflow');$this->travel(90)->minutes();$this->post('/events/'.$event->id,['action'=>'in'])->assertRedirect();$this->travel(60)->minutes();$this->post('/events/'.$event->id,['action'=>'out'])->assertRedirect();
+  $proof=fn()=>['action'=>'in','photo'=>$this->image(),'latitude'=>15.97621,'longitude'=>120.57131,'location_accuracy'=>12];
+  $this->actingAs($u)->post('/events/'.$event->id,$proof())->assertSessionHasErrors('workflow');$this->travel(90)->minutes();$this->post('/events/'.$event->id,$proof())->assertRedirect()->assertSessionHasNoErrors();$this->travel(60)->minutes();$this->post('/events/'.$event->id,['action'=>'out'])->assertRedirect();
   $this->post('/events/'.$event->id,['action'=>'reflection','reflection'=>'We learned valuable skills while serving the community.'])->assertRedirect();$this->assertSame(0,Point::count());
   $a=Attendance::first();$this->actingAs($this->user('slu_head'))->post('/staff/attendance/'.$a->id,['status'=>'approved','review_note'=>'Participation verified'])->assertRedirect();$this->assertSame(50,(int)Point::sum('amount'));
   $this->post('/staff/attendance/'.$a->id,['status'=>'approved','review_note'=>'Attempt duplicate award'])->assertSessionHasErrors('workflow');$this->assertSame(1,Point::count());
@@ -335,10 +345,21 @@ class WorkflowTest extends TestCase {
   $muted=$this->user('slu_head',['preferences'=>['alerts'=>['event_updates'=>false,'submissions'=>true]]]);
   $organization=Organization::create(['name'=>'Events Organization']);
   $student=$this->user('student',['organization_id'=>$organization->id]);
-  $event=Event::create(['title'=>'Service Day','description'=>'Campus service activity','venue'=>'Campus','starts_at'=>now()->subHours(2),'ends_at'=>now()->subHour(),'capacity'=>1,'points'=>50]);
-  Attendance::create(['user_id'=>$student->id,'event_id'=>$event->id,'time_in'=>now()->subHours(2),'time_out'=>now()->subHour(),'status'=>'awaiting_reflection']);
-  $this->actingAs($student)->post('/events/'.$event->id,['action'=>'reflection','reflection'=>'We learned valuable skills while serving the community.'])->assertRedirect()->assertSessionHasNoErrors();
+  $event=Event::create(['title'=>'Service Day','description'=>'Campus service activity','venue'=>'Campus','starts_at'=>now()->subHours(2),'ends_at'=>now()->subHour(),'capacity'=>1,'points'=>50,'status'=>'completed',
+   'metadata'=>['participation_badge'=>'Campus Volunteer']]);
+  $attendance=Attendance::create(['user_id'=>$student->id,'event_id'=>$event->id,'time_in'=>now()->subHours(2),'time_out'=>now()->subHour(),'status'=>'awaiting_reflection']);
+  $archive='/portal/leadership/archives';
+  $this->actingAs($student)->get($archive)->assertOk()->assertSeeText('Attendance recorded · Reflection required')->assertSeeText('Submit Reflection')
+   ->assertSeeText('Earn 50 EXP')->assertSeeText('Participation badge · Campus Volunteer');
+  $this->from($archive)->post('/events/'.$event->id,['action'=>'reflection','reflection'=>'We learned valuable skills while serving the community.'])->assertRedirect($archive)->assertSessionHasNoErrors();
+  $this->get($archive)->assertOk()->assertSeeText('Reflection submitted · Awaiting verification');
+  $attendance->update(['status'=>'approved','awarded_badge'=>'Campus Volunteer']);
+  Point::create(['source'=>'attendance:'.$attendance->id,'user_id'=>$student->id,'amount'=>50,'reason'=>$event->title]);
+  $event->update(['points'=>60,'metadata'=>['participation_badge'=>'Future Badge']]);
+  $this->get($archive)->assertOk()->assertSeeText('Participation and task verified')
+   ->assertSeeText('Earned 50 EXP')->assertSeeText('Badge earned · Campus Volunteer')->assertDontSeeText('Future Badge');
   $this->assertSame('Event attendance ready to verify: '.$event->title,$following->notifications()->sole()->data['title']);
+  $this->assertStringContainsString('/workspace/events?attendance_event='.$event->id,$following->notifications()->sole()->data['url']);
   $this->assertSame(0,$muted->notifications()->count());
  }
  public function test_clearance_requires_completed_community_record():void{

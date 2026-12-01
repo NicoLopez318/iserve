@@ -4,7 +4,7 @@ use App\Models\{User,ServiceRequest,Assignment,Attendance,Journal,Event,Organiza
 use App\Support\PortalContent;
 use App\Support\ActivityDocumentReminders;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\{DB,Storage};
 class PortalController extends Controller {
  public function home(Request $r){return redirect($r->query('choose')==='lost-found'?'/lost-found':'/');}
  public function page(Request $r,string $portal,string $page='dashboard'){
@@ -31,6 +31,12 @@ class PortalController extends Controller {
    ?Event::where('status','completed')->orderByDesc('ends_at')->orderByDesc('id')->get()
    :collect();
   $attendances=Attendance::where('user_id',$u->id)->with('event')->latest()->get();
+  $eventPoints=collect();
+  if($portal==='leadership'&&in_array($page,['events','archives'],true)){
+   $sources=$attendances->where('status','approved')->filter(fn($record)=>$record->event?->type==='leadership')
+    ->map(fn($record)=>'attendance:'.$record->id);
+   if($sources->isNotEmpty())$eventPoints=Point::where('user_id',$u->id)->whereIn('source',$sources)->pluck('amount','source');
+  }
   $assignments=collect();
   $assignment=null;
   $openServiceSession=null;
@@ -67,7 +73,7 @@ class PortalController extends Controller {
   $settings=DB::table('settings')->pluck('value','key');
   $fees=['Tuition Fee'=>(int)($settings['tuition']??2000000),'Laboratory Fee'=>(int)($settings['laboratory']??500000),'Miscellaneous Fee'=>(int)($settings['miscellaneous']??350000)];
   $rate=(int)($scholarship?->details['discount_rate']??0);$total=array_sum($fees);$discount=array_sum(array_map(fn($cents)=>(int)round($cents*$rate/100),$fees));
-  return view('portal.page',compact('portal','page','u','assignments','assignment','openServiceSession','minutes','events','archivedEvents','attendances','requests','leaders','organizationLeaders','xp','organization','posts','scholarship','scholarEnrollment','fees','rate','total','discount','activityReminders'));
+  return view('portal.page',compact('portal','page','u','assignments','assignment','openServiceSession','minutes','events','archivedEvents','attendances','eventPoints','requests','leaders','organizationLeaders','xp','organization','posts','scholarship','scholarEnrollment','fees','rate','total','discount','activityReminders'));
  }
  public function post(Request $r){
   $r->validate(['body'=>'required|string|min:3|max:3000']);$this->requireCondition($r->user()->organization_id,403);
@@ -123,9 +129,11 @@ class PortalController extends Controller {
   return back()->with('success','Journal sent for review.');
  }
  public function clock(Request $r){
-  $r->validate(['assignment_id'=>'nullable|integer|min:1','action'=>'required|in:in,out','photo'=>'required|image|max:5120']);
+  $r->validate(['assignment_id'=>'nullable|integer|min:1','action'=>'required|in:in,out']);
   $this->requireCondition($r->user()->values_verified_at,422,'Confirm your Student ID before recording service hours.');
-  DB::transaction(function()use($r){
+  $proof=$this->attendanceProof($r,'required|image|max:5120');
+  $photo=null;
+  try{DB::transaction(function()use($r,$proof,&$photo){
    // Serialize clocks across all assignments for this student.
    User::lockForUpdate()->findOrFail($r->user()->id);
    $open=Attendance::where('user_id',$r->user()->id)->whereNotNull('assignment_id')
@@ -135,29 +143,62 @@ class PortalController extends Controller {
    if($r->action==='in'){
     $this->rejectIf($open,422,'Time out of your active duty session before starting another.');
     $this->rejectIf(Attendance::where('assignment_id',$a->id)->whereDate('time_in',today())->exists(),422,'Only one duty session per violation is allowed each day.');
-    $photo=$r->file('photo')->store('attendance');
+    $photo=$proof['photo']->store('attendance','local');
     $this->requireCondition($photo,422,'The Time In photo could not be saved. Please try again.');
-    Attendance::create(['assignment_id'=>$a->id,'user_id'=>$r->user()->id,'time_in'=>now(),'photo_in'=>$photo,'status'=>'in_progress']);
+    Attendance::create(['assignment_id'=>$a->id,'user_id'=>$r->user()->id,'time_in'=>now(),'photo_in'=>$photo,
+     'check_in_location'=>$proof['location'],'status'=>'in_progress']);
    } else {
     $this->requireCondition($open,422,'Time in before timing out.');
     $this->requireCondition((int)$open->assignment_id===$a->id,422,'Time out from the same violation you timed in for.');
     $mins=min(480,max(0,(int)$open->time_in->diffInMinutes(now())));
-    $photo=$r->file('photo')->store('attendance');
+    $photo=$proof['photo']->store('attendance','local');
     $this->requireCondition($photo,422,'The Time Out photo could not be saved. Please try again.');
-    $open->update(['time_out'=>now(),'minutes'=>$mins,'photo_out'=>$photo,'status'=>'pending']);
+    $open->update(['time_out'=>now(),'minutes'=>$mins,'photo_out'=>$photo,'check_out_location'=>$proof['location'],'status'=>'pending']);
     \App\Support\StaffAlerts::role('cvu_head','Community service attendance ready to verify','/workspace/community#attendance-verification','community_service_updates');
    }
-  });
+  });}catch(\Throwable $error){
+   if($photo)Storage::disk('local')->delete($photo);
+   throw $error;
+  }
   $message=$r->action==='in'?'Time in recorded.':'Time out recorded. Hours are awaiting staff verification.';
   if($r->routeIs('mobile.cvu.*'))return response()->json(['message'=>$message]);
   return back()->with('success',$message);
+ }
+ private function attendanceProof(Request $request,string $photoRules):array
+ {
+  try{
+   $position=$request->validate([
+    'photo'=>$photoRules,
+    'latitude'=>'required|numeric|between:-90,90',
+    'longitude'=>'required|numeric|between:-180,180',
+    'location_accuracy'=>'required|numeric|between:0,10000000',
+   ],[
+    'photo.required'=>'Add a proof photo before recording attendance.',
+    'latitude.required'=>'Allow location access and submit your attendance again.',
+    'longitude.required'=>'Allow location access and submit your attendance again.',
+    'location_accuracy.required'=>'Allow location access and submit your attendance again.',
+   ]);
+   return ['photo'=>$position['photo'],'location'=>[
+    'latitude'=>round((float)$position['latitude'],6),
+    'longitude'=>round((float)$position['longitude'],6),
+    'accuracy_m'=>round((float)$position['location_accuracy'],1),
+   ]];
+  }finally{
+   $input=$request->isJson()?$request->json():$request->request;
+   foreach(['latitude','longitude','location_accuracy'] as $key)$input->remove($key);
+  }
  }
  public function event(Request $r,Event $event){
   if($event->type==='seminar'&&$r->input('action')==='join')return redirect('/apply/seminar?event='.$event->id);
   if($event->type==='leadership')$this->requireCondition($r->user()->organization_id,403,'Your SLU membership must be accepted first.');
   $r->validate(['action'=>'required|in:join,in,out,reflection','reflection'=>'required_if:action,reflection|nullable|string|min:30|max:5000']);
-  DB::transaction(function()use($r,$event){
-   $event=Event::lockForUpdate()->findOrFail($event->id);$this->requireCondition($event->status==='published',422);
+  $proof=$event->type==='leadership'&&$r->input('action')==='in'
+   ?$this->attendanceProof($r,'required|image|mimes:jpeg,jpg,png,webp|max:5120')
+   :null;
+  $photoPath=null;
+  try{DB::transaction(function()use($r,$event,$proof,&$photoPath){
+   $event=Event::lockForUpdate()->findOrFail($event->id);
+   $this->requireCondition($event->status==='published'||($event->status==='completed'&&$event->type==='leadership'&&$r->action==='reflection'),422);
    $a=Attendance::where('user_id',$r->user()->id)->where('event_id',$event->id)->first();
    if($r->action==='join'){
     $this->rejectIf($a,422,'Already registered.');$this->rejectIf($event->starts_at->isPast(),422,'Registration has closed.');$this->rejectIf($event->attendances()->count()>=$event->capacity,422,'This event is full.');
@@ -166,18 +207,29 @@ class PortalController extends Controller {
    $this->requireCondition($a,422,'Register first.');
    if($r->action==='in'){
     $this->rejectIf($a->time_in,422,'Time in already recorded.');$this->requireCondition(now()->between($event->starts_at,$event->ends_at),422,'Attendance is available during the event.');
-    $a->update(['time_in'=>now(),'status'=>'in_progress']);
+    $checkIn=['time_in'=>now(),'status'=>'in_progress'];
+    if($proof){
+     $photoPath=$proof['photo']->store('attendance/events','local');
+     $this->requireCondition($photoPath,422,'The proof photo could not be saved. Please try again.');
+     $checkIn['photo_in']=$photoPath;
+     $checkIn['check_in_location']=$proof['location'];
+    }
+    $a->update($checkIn);
    }elseif($r->action==='out'){
     $this->requireCondition($a->time_in&&!$a->time_out,422);$this->requireCondition(now()->between($event->starts_at,$event->ends_at->copy()->addHour()),422,'The attendance window has closed.');
     $a->update(['time_out'=>now(),'minutes'=>max(0,(int)$a->time_in->diffInMinutes(now())),'status'=>'awaiting_reflection']);
    }else {
-    $this->requireCondition($a->time_out&&in_array($a->status,['awaiting_reflection','rejected']),422,'Complete attendance first.');
+    $this->requireCondition($a->time_in&&$a->time_out&&$a->time_out->gte($a->time_in)&&in_array($a->status,['awaiting_reflection','rejected']),422,'Complete attendance first.');
     $resubmitted=$a->status==='rejected';
     $a->update(['reflection'=>$r->reflection,'status'=>'pending']);
-    \App\Support\StaffAlerts::role('slu_head','Event attendance ready to verify: '.$event->title,'/workspace/events#event-'.$event->id.'-attendance',
+    \App\Support\StaffAlerts::role('slu_head','Event attendance ready to verify: '.$event->title,'/workspace/events?attendance_event='.$event->id,
      $resubmitted?'event_resubmitted':'event_updates');
    }
-  });return back()->with('success','Event participation updated.');
+  });}catch(\Throwable $error){
+   if($photoPath)Storage::disk('local')->delete($photoPath);
+   throw $error;
+  }
+  return back()->with('success',$proof?'Time In, location, and photo saved.':'Event participation updated.');
  }
  public function reviseAttendance(Request $r,Attendance $attendance){
   $this->requireCondition($r->user()->values_verified_at&&$attendance->user_id===$r->user()->id&&$attendance->assignment_id,403);

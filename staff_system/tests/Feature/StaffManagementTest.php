@@ -324,7 +324,7 @@ class StaffManagementTest extends TestCase {
   $dashboard='/workspace/dashboard?review='.$application->id;
   $queue='/workspace/applications?review='.$application->id;
   $this->actingAs($head)->get($dashboard)->assertOk()->assertSeeHtml('form="sfu-review-form"')
-   ->assertSeeHtml('data-dialog="sfu-validate"');
+   ->assertSeeHtml('data-dialog="sfu-validate"')->assertSeeHtml('data-dialog="sfu-deny"');
   $this->get($queue)->assertOk()->assertSeeHtml('class="sfu-review-dialog"')->assertSeeText('Requirement Checklist')
    ->assertSeeHtml('form="sfu-review-form"')->assertSeeHtml('id="sfu-validate"');
   $this->actingAs($head)->from($dashboard)->post($review,['status'=>'needs_revision','review_note'=>''])
@@ -337,13 +337,36 @@ class StaffManagementTest extends TestCase {
   $this->assertSame('unit_approved',$application->status);
   $this->assertSame(30,$application->details['discount_rate']);
   $this->assertNull($application->review_note);
+  $notice=$student->notifications()->sole()->data;
+  $this->assertSame('Scholarship application approved by SFU: TFD-REMARKS',$notice['title']);
+  $this->assertStringContainsString('Final approval is still pending.',$notice['message']);
+  $this->assertStringEndsWith('/requests/'.$application->id,$notice['url']);
   $this->get($dashboard)->assertOk()->assertSeeText('Return for Compliance')->assertSeeText('Validate Application')
    ->assertSeeText('Complete applications are normally processed within one day.')
    ->assertSeeText('This application has passed SFU review.')
    ->assertSeeHtml('value="needs_revision"  disabled')->assertDontSeeHtml('data-dialog="sfu-validate"');
   $this->get($queue)->assertOk()->assertSeeHtml('aria-label="View TFD-REMARKS"')->assertSeeText('Return for Compliance')
    ->assertSeeText('Validate Application')->assertSeeText('Complete applications are normally processed within one day.')
-   ->assertSeeHtml('value="needs_revision"  disabled')->assertDontSeeHtml('id="sfu-validate"');
+   ->assertSeeHtml('value="needs_revision"  disabled')->assertDontSeeHtml('id="sfu-validate"')->assertDontSeeHtml('data-dialog="sfu-deny"');
+  $this->actingAs($this->actor('assistant'))->post($review,['status'=>'awaiting_admin','review_note'=>'Forwarded for final review.'])->assertSessionHasNoErrors();
+  $this->actingAs($this->actor('admin'))->post($review,['status'=>'approved','review_note'=>'Verified eligibility.'])->assertSessionHasNoErrors();
+  $approved=$student->notifications()->get()->first(fn($alert)=>$alert->data['title']==='Scholarship application approved: TFD-REMARKS');
+  $this->assertStringContainsString('30% tuition discount was approved.',$approved->data['message']);
+
+  $declinedStudent=$this->actor('student');
+  $declined=ServiceRequest::create(['user_id'=>$declinedStudent->id,'ticket'=>'TFD-DENIED','kind'=>'scholarship','details'=>[]]);
+  $deny='/staff/requests/'.$declined->id;
+  $denyPage='/workspace/applications?review='.$declined->id;
+  $this->actingAs($head)->from($denyPage)->post($deny,['status'=>'rejected','_dialog'=>'sfu-deny'])->assertSessionHasErrors('review_note');
+  $this->assertSame(0,$declinedStudent->notifications()->count());
+  $decision=['status'=>'rejected','review_note'=>'The application does not meet eligibility requirements.'];
+  $this->post($deny,$decision)->assertSessionHasNoErrors();
+  $this->post($deny,$decision)->assertSessionHasErrors('workflow');
+  $this->assertSame('rejected',$declined->fresh()->status);
+  $denied=$declinedStudent->notifications()->sole()->data;
+  $this->assertSame('Scholarship application denied: TFD-DENIED',$denied['title']);
+  $this->assertStringContainsString($decision['review_note'],$denied['message']);
+  $this->assertStringEndsWith('/requests/'.$declined->id,$denied['url']);
  }
 
  public function test_sfu_scholar_draft_keeps_private_uploads_until_submission():void {
@@ -411,12 +434,16 @@ class StaffManagementTest extends TestCase {
   $this->travelTo(\Illuminate\Support\Carbon::parse('2026-10-01 08:00'));
   $head=$this->actor('slu_head');
   $eventFields=['description'=>'University activity','venue'=>'Mini-Gym','type'=>'leadership','capacity'=>20,'status'=>'published'];
-  $first=Event::create([...$eventFields,'title'=>'Clean Drive','starts_at'=>'2026-10-05 08:00','ends_at'=>'2026-10-05 09:00']);
+  $first=Event::create([...$eventFields,'title'=>'Clean Drive','starts_at'=>'2026-10-05 08:00','ends_at'=>'2026-10-05 09:00',
+   'points'=>40,'metadata'=>['participation_badge'=>'Campus Volunteer']]);
   $second=Event::create([...$eventFields,'title'=>'Leadership Workshop','starts_at'=>'2026-10-05 10:00','ends_at'=>'2026-10-05 11:00']);
   $later=Event::create([...$eventFields,'title'=>'Next Month Event','starts_at'=>'2026-11-15 10:00','ends_at'=>'2026-11-15 11:00']);
   $student=$this->actor('student');
   $record=Attendance::create(['user_id'=>$student->id,'event_id'=>$first->id,'status'=>'pending',
-   'time_in'=>'2026-10-05 08:00','time_out'=>'2026-10-05 09:00','reflection'=>'Completed this university activity.']);
+   'time_in'=>'2026-10-05 08:00','time_out'=>'2026-10-05 09:00','reflection'=>'Completed this university activity.',
+   'check_in_location'=>['latitude'=>15.97621,'longitude'=>120.57131,'accuracy_m'=>12.5],'photo_in'=>'attendance/events/proof.png']);
+  Storage::fake('local');
+  Storage::put($record->photo_in,base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC0lEQVR42mP8/x8AAwMCAO+a17kAAAAASUVORK5CYII='));
   $url='/workspace/events?month=2026-10';
   $this->actingAs($head)->get($url)->assertOk()
    ->assertSeeText('Activity Calendar')->assertSeeText('Event List')->assertSeeText('Registration Open')
@@ -428,9 +455,64 @@ class StaffManagementTest extends TestCase {
   $this->get('/workspace/events?month=2026-11')->assertOk()
    ->assertSeeHtml('id="event-'.$later->id.'-entry"')->assertDontSeeHtml('id="event-'.$first->id.'-entry"');
   $this->get($url.'&list=all')->assertOk()->assertSeeHtml('id="event-'.$later->id.'-entry"');
+  $this->get($url.'&attendance_event='.$first->id)->assertOk()
+   ->assertSee('open data-auto-open',false)->assertSeeText('Read submitted reflection')
+   ->assertSeeText('Check-in location 15.97621, 120.57131 (±12.5 m)')
+   ->assertSeeText('Completed this university activity.')->assertSeeText('Confirm event participation')->assertSeeText('Confirm task completion');
+  $photo='/staff/attendance/'.$record->id.'/evidence/in?preview=1';
+  $this->get($photo)->assertOk()->assertHeader('Content-Type','image/png');
+  $this->actingAs($this->actor('cvu_head'))->get($photo)->assertForbidden();
+  $this->actingAs($head);
   $this->from($url)->post('/staff/attendance/'.$record->id,['status'=>'approved','review_note'=>'Verified attendance.',
+   'participation_confirmed'=>1])->assertSessionHasErrors('task_confirmed');
+  $this->assertSame('pending',$record->fresh()->status);
+  $record->update(['time_in'=>null]);
+  $this->from($url)->post('/staff/attendance/'.$record->id,['status'=>'approved','review_note'=>'Verified attendance.',
+   'participation_confirmed'=>1,'task_confirmed'=>1])->assertSessionHasErrors('workflow');
+  $record->update(['time_in'=>'2026-10-05 08:00']);
+  $this->from($url)->post('/staff/attendance/'.$record->id,['status'=>'approved','review_note'=>'Verified attendance.',
+   'participation_confirmed'=>1,'task_confirmed'=>1,
    '_dialog'=>'event-'.$first->id.'-attendance'])->assertRedirect($url)->assertSessionHas('attendance_dialog','event-'.$first->id.'-attendance');
   $this->assertSame('approved',$record->fresh()->status);
+  $this->assertSame('Campus Volunteer',$record->fresh()->awarded_badge);
+  $this->assertDatabaseHas('points',['source'=>'attendance:'.$record->id,'amount'=>40,'user_id'=>$student->id]);
+  $this->assertSame('Event participation and task verified: '.$first->title,$student->notifications()->sole()->data['title']);
+  $this->post('/workspace/event/'.$first->id,[...$eventFields,'title'=>'Clean Drive','starts_at'=>'2026-10-05 08:00','ends_at'=>'2026-10-05 09:00',
+   'points'=>55,'participation_badge'=>'Clean Campus Champion'])->assertRedirect()->assertSessionHasNoErrors();
+  $this->get($url)->assertOk()->assertSeeText('Earn 55 EXP')->assertSeeText('Clean Campus Champion badge')->assertSeeText('Badge earned: Campus Volunteer');
+  $this->assertSame('Campus Volunteer',$record->fresh()->awarded_badge);
+  $this->assertDatabaseHas('points',['source'=>'attendance:'.$record->id,'amount'=>40]);
+ }
+
+ public function test_slu_manage_event_shows_saved_details_and_controls_visibility():void
+ {
+  $head=$this->actor('slu_head');
+  $student=$this->actor('student');
+  $page='/workspace/events';
+  $fields=['title'=>'University Clean Drive','description'=>'Help clean the university grounds.',
+   'venue'=>'Mini-Gym','type'=>'leadership','starts_at'=>now()->subHours(3)->format('Y-m-d H:i'),'ends_at'=>now()->subHour()->format('Y-m-d H:i'),
+   'capacity'=>180,'status'=>'published'];
+  $event=Event::create($fields);
+  Attendance::create(['user_id'=>$student->id,'event_id'=>$event->id,'status'=>'approved']);
+  $proposal=ServiceRequest::create(['user_id'=>$student->id,'kind'=>'activity','ticket'=>'PROP-CLEAN-DRIVE','status'=>'approved','reviewed_at'=>now()->subDay(),'details'=>[]]);
+  \App\Support\EventScoring::register($event,$proposal);
+  $url='/workspace/event/'.$event->id;
+  $this->actingAs($head)->get($page)->assertOk()->assertSee('class="slu-create-event slu-manage-event"',false)
+   ->assertSeeTextInOrder(['Manage Event',$event->title,'Portal Visibility','Capacity','180','Registered','1','Attendance Verified','1','PROP-CLEAN-DRIVE',
+    'Manage Registration','Open Attendance','Completion Report','Unpublish Event','Portal Preview','Preview Student Portal','Move to Archive','Save Changes'])
+   ->assertSee('/portal/leadership/events#event-'.$event->id);
+  $this->from($page)->post($url,$fields+['visibility_action'=>'archive'])->assertRedirect($page)->assertSessionHasErrors('workflow');
+  $this->get($page)->assertOk()->assertSeeText('Complete the event report approval route first.');
+  $this->from($page)->post($url,$fields+['visibility_action'=>'unpublish'])->assertRedirect($page)->assertSessionHasNoErrors();
+  $this->assertSame('draft',$event->fresh()->status);
+  $this->post($url,[...$fields,'status'=>'draft','visibility_action'=>'publish'])->assertRedirect($page)->assertSessionHasNoErrors();
+  $this->assertSame('published',$event->fresh()->status);
+  ServiceRequest::create(['user_id'=>$student->id,'kind'=>'activity','ticket'=>'REP-CLEAN-DRIVE','status'=>'approved',
+   'details'=>['completion_report'=>true,'event_id'=>$event->id]]);
+  $this->get($page)->assertOk()->assertSeeText('REP-CLEAN-DRIVE');
+  $this->from($page)->post($url,$fields+['visibility_action'=>'archive'])->assertRedirect($page)->assertSessionHasNoErrors();
+  $this->assertSame('completed',$event->fresh()->status);
+  $this->get($page)->assertOk()->assertSee('/portal/leadership/archives#event-'.$event->id);
  }
 
  public function test_create_event_reopens_with_field_errors_and_saves_valid_details():void
@@ -456,9 +538,10 @@ class StaffManagementTest extends TestCase {
   $this->from($page)->post('/staff/events',[...$fields,'starts_at'=>['invalid']])
    ->assertRedirect($page)->assertSessionHasErrorsIn('createEvent',['starts_at']);
   $this->from($page)->post('/staff/events',[
-   ...$fields,'ends_at'=>$start->copy()->addHour()->format('Y-m-d\TH:i'),'capacity'=>100,'points'=>10,
+   ...$fields,'ends_at'=>$start->copy()->addHour()->format('Y-m-d\TH:i'),'capacity'=>100,'points'=>10,'participation_badge'=>'Workshop Participant',
   ])->assertRedirect($page)->assertSessionHasNoErrors();
   $this->assertDatabaseHas('events',['title'=>'Leadership workshop','capacity'=>100,'points'=>10]);
+  $this->assertSame('Workshop Participant',Event::sole()->metadata['participation_badge']);
  }
 
  public function test_new_event_venues_remain_available_after_an_event_moves():void {
@@ -493,11 +576,14 @@ class StaffManagementTest extends TestCase {
   $past=[...$common,'title'=>'Past workshop','event_period'=>'past','starts_at'=>now()->subDays(2)->format('Y-m-d\TH:i'),'ends_at'=>now()->subDay()->format('Y-m-d\TH:i')];
   $future=[...$common,'title'=>'Future workshop','event_period'=>'future','starts_at'=>now()->addDay()->format('Y-m-d\TH:i'),'ends_at'=>now()->addDays(2)->format('Y-m-d\TH:i')];
 
-  $this->actingAs($head)->get($page)->assertOk()->assertSee('Create Past Event')->assertSee('Create Future Event');
+  $this->actingAs($head)->get($page)->assertOk()
+   ->assertSee('data-dialog="create-event"',false)->assertSeeTextInOrder(['Create Event','Event timing','Future event','Past event'])
+   ->assertDontSee('Create Past Event')->assertDontSee('Create Future Event');
   $this->from($page)->post('/staff/events',[...$past,'ends_at'=>$future['ends_at']])
-   ->assertRedirect($page)->assertSessionHasErrorsIn('createPastEvent','ends_at');
+   ->assertRedirect($page)->assertSessionHasErrorsIn('createEvent','ends_at');
   $response=$this->get($page)->assertOk();
-  $this->assertMatchesRegularExpression('/<dialog id="create-past-event"[^>]*open data-auto-open/',$response->getContent());
+  $this->assertMatchesRegularExpression('/<dialog id="create-event"[^>]*open data-auto-open/',$response->getContent());
+  $response->assertSee('<option value="past" selected>',false);
   $this->post('/staff/events',[...$future,'starts_at'=>$past['starts_at']])
    ->assertRedirect($page)->assertSessionHasErrorsIn('createEvent','starts_at');
   $this->assertDatabaseCount('events',0);
@@ -602,10 +688,14 @@ class StaffManagementTest extends TestCase {
    $student->requests()->create(['kind'=>'complaint','ticket'=>$ticket,'status'=>'approved','details'=>['complaint_type'=>'Bullying']]);
   }
   $log=$linked->attendances()->create(['user_id'=>$student->id,'time_in'=>today()->addHours(8),'time_out'=>today()->addHours(9),
-   'minutes'=>60,'status'=>'pending','photo_in'=>'attendance/test.png']);
+   'minutes'=>60,'status'=>'pending','photo_in'=>'attendance/test.png','photo_out'=>'attendance/time-out.png',
+   'check_in_location'=>['latitude'=>15.978321,'longitude'=>120.557432,'accuracy_m'=>12.5],
+   'check_out_location'=>['latitude'=>15.977,'longitude'=>120.557432,'accuracy_m'=>14.5]]);
   $this->actingAs($head)->get($page.'?source=Complaint')->assertOk()->assertSeeText('Active Service Assignment')
    ->assertSee('data-dialog="assignment-'.$linked->id.'"',false)->assertDontSee('data-dialog="assignment-'.$manual->id.'"',false)
    ->assertSeeText('Request Report')->assertSeeText('Verify Log')->assertSee('/staff/attendance/'.$log->id.'/evidence/in')
+   ->assertSee('/staff/attendance/'.$log->id.'/evidence/out')
+   ->assertSeeText('Time In location 15.978321, 120.557432 (±12.5 m)')->assertSeeText('Time Out location 15.977, 120.557432 (±14.5 m)')
    ->assertSeeText('Service Assignment')->assertSee('/workspace/complaints?review=')
    ->assertSeeText('Documentation')->assertSeeText('1 pending')->assertSee('href="#service-log-'.$log->id.'"',false);
   $newCases=$page.'?tab=new';

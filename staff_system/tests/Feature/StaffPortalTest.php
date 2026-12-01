@@ -494,7 +494,28 @@ class StaffPortalTest extends TestCase {
   $this->assertSame('unit_approved',$report->fresh()->status);
   $this->get($page)->assertOk()->assertSee('Unit Approved')->assertDontSee('Validate Claim');
  }
- public function test_staff_only_login_and_pages():void{$student=$this->actor('student');$this->post('/login',['login'=>$student->email,'password'=>'TestingPassword123!'])->assertSessionHasErrors('login');$this->assertGuest();$this->actingAs($student)->get('/workspace')->assertForbidden();$sfu=$this->actor('sfu_head');$this->actingAs($sfu)->get('/workspace/organizations')->assertNotFound();}
+ public function test_staff_only_login_and_pages():void
+ {
+  $this->get('/login')->assertOk()->assertSee('name="login" type="text"',false)
+   ->assertSeeText('Email or username')->assertDontSee('name="role"',false);
+  $student=$this->actor('student');
+  $this->post('/login',['login'=>$student->username,'password'=>'TestingPassword123!','role'=>'admin'])->assertSessionHasErrors('login');
+  $this->assertGuest();
+
+  $head=$this->actor('cvu_head');
+  $this->post('/login',['login'=>$head->username,'password'=>'TestingPassword123!','role'=>'admin'])->assertRedirect('/staff');
+  $this->assertAuthenticatedAs($head);
+  $this->get('/staff')->assertRedirect('/workspace');
+  $this->get('/workspace')->assertOk()->assertSee('data-role="cvu_head"',false);
+  $this->get('/workspace/organization-documents')->assertForbidden();
+  $this->post('/logout')->assertRedirect('/login');
+
+  $sfu=$this->actor('sfu_head');
+  $this->post('/login',['login'=>$sfu->email,'password'=>'TestingPassword123!'])->assertRedirect('/staff');
+  $this->assertAuthenticatedAs($sfu);
+  $this->get('/workspace/organizations')->assertNotFound();
+  $this->actingAs($student)->get('/workspace')->assertForbidden();
+ }
  public function test_all_units_submit_and_revision_preserves_snapshot_history():void{$assistant=$this->actor('assistant');$admin=$this->actor('admin');foreach(['cvu_head','slu_head','sfu_head'] as $role){$head=$this->actor($role);$this->actingAs($head)->post('/workspace/reports',['title'=>'Monthly unit report','academic_year'=>'2026-2027','semester'=>'1st Semester','summary'=>str_repeat('Verified unit report. ',3),'date_from'=>'2026-09-01','date_to'=>'2026-09-30'])->assertRedirect();$report=Report::latest('id')->first();$this->assertSame('pending',$report->status);$this->actingAs($admin)->post('/workspace/report/'.$report->id,['status'=>'approved','review_note'=>'Reviewed all source records','check_content'=>1,'check_files'=>1,'check_source'=>1])->assertStatus(422);$this->actingAs($assistant)->post('/workspace/report/'.$report->id,['status'=>'needs_revision','review_note'=>'Please correct the attendance totals'])->assertRedirect()->assertSessionHasNoErrors();$this->actingAs($head)->post('/workspace/report/'.$report->id,['status'=>'pending','summary'=>str_repeat('Corrected unit report. ',3)])->assertRedirect()->assertSessionHasNoErrors();$this->assertCount(1,$report->fresh()->snapshot['versions']);$this->actingAs($assistant)->post('/workspace/report/'.$report->id,['status'=>'awaiting_admin','review_note'=>'Source records and attachments verified','check_content'=>1,'check_files'=>1,'check_source'=>1])->assertRedirect();$this->actingAs($admin)->post('/workspace/report/'.$report->id,['status'=>'assistant_revision','review_note'=>'Assistant clarification is required'])->assertRedirect();$this->actingAs($head)->post('/workspace/report/'.$report->id,['status'=>'pending','summary'=>str_repeat('Forbidden owner revision. ',3)])->assertStatus(422);$this->actingAs($assistant)->post('/workspace/report/'.$report->id,['status'=>'awaiting_admin','review_note'=>'Clarification added and source confirmed','check_content'=>1,'check_files'=>1,'check_source'=>1])->assertRedirect();$this->actingAs($admin)->post('/workspace/report/'.$report->id,['status'=>'approved','review_note'=>'Final report review complete','check_content'=>1,'check_files'=>1,'check_source'=>1])->assertRedirect();$this->assertSame('approved',$report->fresh()->status);$this->get('/workspace/report/'.$report->id)->assertOk();$this->get('/workspace/report/'.$report->id.'/receipt')->assertOk();}}
  public function test_cross_unit_private_files_and_reports_are_denied():void{Storage::fake('local');Storage::put('requests/evidence.pdf','PRIVATE');$owner=$this->actor('student');$sfu=$this->actor('sfu_head');$cvu=$this->actor('cvu_head');$q=ServiceRequest::create(['user_id'=>$owner->id,'ticket'=>'PRIVATE-CVU','kind'=>'complaint','details'=>['description'=>'Private case details'],'files'=>['evidence'=>['path'=>'requests/evidence.pdf','name'=>'evidence.pdf']]]);$this->actingAs($sfu)->get('/workspace/request/'.$q->id)->assertForbidden();$this->get('/requests/'.$q->id.'/files/evidence')->assertForbidden();$this->actingAs($cvu)->get('/workspace/request/'.$q->id)->assertOk();$this->get('/requests/'.$q->id.'/files/evidence')->assertOk();}
  public function test_forward_requires_review_checklist_and_zero_data_is_not_seeded():void{$head=$this->actor('cvu_head');$assistant=$this->actor('assistant');$report=Report::create(['user_id'=>$head->id,'title'=>'Empty period report','academic_year'=>'2026-2027','semester'=>'1st Semester','summary'=>str_repeat('No activity recorded. ',3),'snapshot'=>['records'=>[]]]);$this->actingAs($assistant)->post('/workspace/report/'.$report->id,['status'=>'awaiting_admin','review_note'=>'Verified empty period'])->assertSessionHasErrors(['check_content','check_files','check_source']);$this->assertSame(0,ServiceRequest::count());$this->assertSame('pending',$report->fresh()->status);}

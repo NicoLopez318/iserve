@@ -91,7 +91,7 @@ class WorkflowTest extends TestCase {
   $this->actingAs($u)->post('/events/'.$event->id,['action'=>'join'])->assertRedirect();$this->actingAs($other)->post('/events/'.$event->id,['action'=>'join'])->assertSessionHasErrors('workflow');
   $this->actingAs($u)->post('/events/'.$event->id,['action'=>'in','photo'=>$this->image()])->assertSessionHasErrors('workflow');$this->travel(90)->minutes();$this->post('/events/'.$event->id,['action'=>'in','photo'=>$this->image()])->assertRedirect();$this->travel(60)->minutes();$this->post('/events/'.$event->id,['action'=>'out','photo'=>$this->image()])->assertRedirect();
   $this->post('/events/'.$event->id,['action'=>'reflection','reflection'=>'We learned valuable skills while serving the community.'])->assertRedirect();$this->assertSame(0,Point::count());
-  $a=Attendance::first();$this->actingAs($this->user('slu_head'))->post('/staff/attendance/'.$a->id,['status'=>'approved','review_note'=>'Participation verified'])->assertRedirect();$this->assertSame(50,(int)Point::sum('amount'));
+  $a=Attendance::first();$this->actingAs($this->user('slu_head'))->post('/staff/attendance/'.$a->id,['status'=>'approved','review_note'=>'Participation verified','participation_confirmed'=>1,'task_confirmed'=>1])->assertRedirect()->assertSessionHasNoErrors();$this->assertSame(50,(int)Point::sum('amount'));
   $this->post('/staff/attendance/'.$a->id,['status'=>'approved','review_note'=>'Attempt duplicate award'])->assertSessionHasErrors('workflow');$this->assertSame(1,Point::count());
  }
  public function test_clearance_requires_completed_community_record():void{

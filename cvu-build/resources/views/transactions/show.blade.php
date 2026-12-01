@@ -8,7 +8,7 @@
     ] : [];
 @endphp
 @section('content')<div class="center-page wide-form"><h1>{{ App\Models\ServiceRequest::kinds()[$q->kind] }}</h1><section class="blue-card">@include('components.flash')<div class="success-symbol">{{ $q->status==='approved'?'✓':'↗' }}</div><h2 class="center">{{ $q->ticket }}</h2><p class="center"><span class="badge {{ $q->status }}">{{ ucwords(str_replace('_',' ',$q->status)) }}</span></p><p class="center">Submitted {{ $q->created_at->format('M j, Y · g:i A') }}</p><dl class="detail-list"><dt>Applicant</dt><dd>{{ $q->user->name }}</dd>@foreach($q->details as $key=>$value)<dt>{{ $complaintLabels[$key] ?? ucwords(str_replace('_',' ',$key)) }}</dt><dd>{{ is_array($value)?collect($value)->map(fn($part)=>is_scalar($part)?$part:json_encode($part))->implode(" · "):$value }}</dd>@endforeach</dl>
-@if($q->review_note)<div class="notice"><strong>{{ $q->kind === 'leadership' && $q->status === 'rejected' ? 'Reason for rejection' : 'Office response' }}</strong><p>{{ $q->review_note }}</p></div>@endif
+@if($q->review_note)<div class="notice"><strong>{{ $q->status === 'rejected' ? match($q->kind) { 'scholarship' => 'Reason for denial', 'leadership' => 'Reason for rejection', default => 'Office response' } : 'Office response' }}</strong><p>{{ $q->review_note }}</p></div>@endif
 @if($q->kind === 'readmission' && $q->status === 'approved')
     <a class="btn orange" href="{{ route('readmission.slip', $q) }}">View and Print Re-Admission Slip</a>
 @endif

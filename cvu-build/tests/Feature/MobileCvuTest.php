@@ -51,6 +51,7 @@ class MobileCvuTest extends TestCase
             'attendance.png',
             base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a17kAAAAASUVORK5CYII='),
         );
+        $location = ['latitude' => 15.978321, 'longitude' => 120.557432, 'location_accuracy' => 15];
 
         $this->actingAs($student)->getJson(self::BASE.'/records')->assertOk()->assertJsonCount(0, 'records');
         $this->postJson(self::BASE.'/confirm', ['student_id' => $other->student_id])
@@ -59,11 +60,13 @@ class MobileCvuTest extends TestCase
         $this->getJson(self::BASE.'/records')->assertOk()->assertJsonCount(1, 'records')
             ->assertJsonPath('records.0.id', $record->id)->assertJsonPath('records.0.modules.1.unlocked', false);
 
-        $this->postJson(self::BASE.'/clock', ['assignment_id' => $foreign->id, 'action' => 'in', 'photo' => $photo()])
+        $this->postJson(self::BASE.'/clock', ['assignment_id' => $foreign->id, 'action' => 'in', 'photo' => $photo()] + $location)
             ->assertNotFound();
-        $this->postJson(self::BASE.'/clock', ['assignment_id' => $record->id, 'action' => 'in', 'photo' => $photo()])->assertOk();
+        $this->postJson(self::BASE.'/clock', ['assignment_id' => $record->id, 'action' => 'in', 'photo' => $photo()])
+            ->assertUnprocessable()->assertJsonValidationErrors('latitude');
+        $this->postJson(self::BASE.'/clock', ['assignment_id' => $record->id, 'action' => 'in', 'photo' => $photo()] + $location)->assertOk();
         $this->travel(60)->minutes();
-        $this->postJson(self::BASE.'/clock', ['assignment_id' => $record->id, 'action' => 'out', 'photo' => $photo()])->assertOk();
+        $this->postJson(self::BASE.'/clock', ['assignment_id' => $record->id, 'action' => 'out', 'photo' => $photo()] + $location)->assertOk();
 
         $this->getJson(self::BASE.'/records')->assertOk()
             ->assertJsonPath('records.0.approved_minutes', 0)->assertJsonPath('records.0.attendance.0.status', 'pending');

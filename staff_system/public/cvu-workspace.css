@@ -1149,6 +1149,7 @@
 .cvu-service-log + .cvu-service-log { margin-top: 9px; padding-top: 9px; border-top: 1px solid var(--cvu-line); }
 .cvu-service-log :is(strong, time, .cvu-service-log-student span) { display: block; overflow-wrap: anywhere; }
 .cvu-service-log-time { border-inline-start: 1px solid var(--cvu-line); }
+.cvu-log-location { display: block; margin-top: 4px; overflow-wrap: anywhere; }
 .cvu-service-log-time a {
     display: inline-block;
     margin-top: 5px;

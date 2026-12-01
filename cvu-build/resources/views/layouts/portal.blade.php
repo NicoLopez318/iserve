@@ -9,7 +9,7 @@ $leadershipBell=$portal==='leadership';
 $bellUrl=$leadershipBell?'/portal/leadership/notifications':'/notifications';
 $unreadCount=$leadershipBell?($page==='notifications'?0:\App\Support\PortalContent::unreadLeadershipNotifications(auth()->user())):auth()->user()->unreadNotifications()->count();
 @endphp
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{ $title }} · iServe</title><link rel="stylesheet" href="{{ asset('app.css') }}?v=20261127.1">@if($portal==='values')<link rel="stylesheet" href="{{ asset('cvu.css') }}?v=20261014">@endif<script src="{{ asset('app.js') }}?v=20261122.2" defer></script><link rel="stylesheet" href="{{ asset('responsive.css') }}?v=20261112"></head>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{ $title }} · iServe</title><link rel="stylesheet" href="{{ asset('app.css') }}?v=20261127.1">@if($portal==='values')<link rel="stylesheet" href="{{ asset('cvu.css') }}?v=20261014">@endif<script src="{{ asset('app.js') }}?v=20261201.2" defer></script><link rel="stylesheet" href="{{ asset('responsive.css') }}?v=20261112"></head>
 <body class="dark portal-{{ $portal }}"><aside class="sidebar" id="sidebar"><a class="portal-brand" href="/home"><x-logo/><strong>{{ $page==='staff'?'Staff Workspace':$labels[$portal] }}</strong></a><nav>
 @if($page==='staff')<a class="active" href="/staff"><x-icon file="0596a.svg" :size="30"/><span>Workspace</span></a>@if(in_array(auth()->user()->role,['admin','assistant','sfu_head']))<a href="/staff/reports"><x-icon file="0596a.svg" :size="30"/><span>Semester Reports</span></a>@endif
 @else

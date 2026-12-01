@@ -18,6 +18,7 @@
                     <span aria-hidden="true">📎</span> View {{ $label }} photo
                 </a>
             @endif
+            @include('workspace.community-log-location', ['location' => $side === 'in' ? $log->check_in_location : $log->check_out_location])
         </div>
     @endforeach
     <div class="cvu-service-log-actions">

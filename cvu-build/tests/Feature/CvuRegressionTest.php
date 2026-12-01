@@ -249,9 +249,10 @@ class CvuRegressionTest extends TestCase {
  }
  public function test_duty_clock_hours_journal_locks_and_final_completion():void {
   $u=$this->person();$head=$this->person('cvu_head');$a=$this->record($u);$this->actingAs($u);
+  $location=['latitude'=>15.978321,'longitude'=>120.557432,'location_accuracy'=>12.5];
   $this->postJson('/community/journal',['module'=>4,'answer'=>str_repeat('Reflection ',6)])->assertUnprocessable();
-  $this->post('/community/clock',['action'=>'in','photo'=>$this->photo()])->assertRedirect();$this->travel(120)->minutes();
-  $this->post('/community/clock',['action'=>'out','photo'=>$this->photo()])->assertRedirect();$duty=Attendance::firstOrFail();$this->assertSame(0,$a->approvedMinutes());
+  $this->post('/community/clock',['action'=>'in','photo'=>$this->photo()]+$location)->assertRedirect();$this->travel(120)->minutes();
+  $this->post('/community/clock',['action'=>'out','photo'=>$this->photo()]+$location)->assertRedirect();$duty=Attendance::firstOrFail();$this->assertSame(0,$a->approvedMinutes());
   $this->actingAs($head)->post('/staff/attendance/'.$duty->id,['status'=>'approved','review_note'=>'Duty photographs and hours verified.'])->assertRedirect();$this->assertSame(120,$a->approvedMinutes());
   foreach(range(1,4) as $module){$this->actingAs($u)->post('/community/journal',['module'=>$module,'answer'=>str_repeat('My service reflection ',5)])->assertRedirect();$j=Journal::where('module',$module)->firstOrFail();$this->actingAs($head)->post('/staff/journals/'.$j->id,['status'=>'approved'])->assertRedirect();}
   $this->post('/staff/assignments/'.$a->id.'/complete')->assertRedirect();$this->assertSame('completed',$a->fresh()->status);

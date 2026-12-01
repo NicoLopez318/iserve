@@ -35,7 +35,7 @@
 @foreach(['in','out'] as $side)
 @if($a->{'photo_'.$side})<a class="file-link" href="/staff/attendance/{{ $a->id }}/evidence/{{ $side }}">Download time {{ $side }} evidence</a>
 @endif 
-@endforeach<form method="post" action="/staff/attendance/{{ $a->id }}">@csrf<div class="form-grid"><label>Decision<select name="status"><option value="approved">Approve</option><option value="rejected">Reject</option></select></label><label>Staff note<input name="review_note" required minlength="5"></label></div><button class="btn primary">Verify Attendance</button></form></article>
+@endforeach<form method="post" action="/staff/attendance/{{ $a->id }}">@csrf<div class="form-grid"><label>Decision<select name="status"><option value="approved">Approve</option><option value="rejected">Reject</option></select></label><label>Staff note<input name="review_note" required minlength="5"></label></div>@if($a->event?->type === 'leadership') @include('workspace.event-verification-checks') @endif<button class="btn primary">Review Attendance</button></form></article>
 @empty<p class="empty">No attendance awaiting verification.</p>
 @endforelse</section><section class="panel"><h2>Duty Journal Reviews</h2>
 @forelse($journals as $j)<article class="review-card"><h3>{{ $j->assignment->user->name }} · Module {{ $j->module }}</h3><p class="pre-wrap">{{ $j->answer }}</p><form class="inline-form" method="post" action="/staff/journals/{{ $j->id }}">@csrf<select name="status" aria-label="Journal decision"><option value="approved">Approve</option><option value="rejected">Reject</option></select><button class="btn primary">Save Decision</button></form></article>

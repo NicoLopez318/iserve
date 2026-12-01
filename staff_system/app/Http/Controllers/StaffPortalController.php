@@ -297,6 +297,7 @@ class StaffPortalController extends Controller
    $leadershipEvents=$events->where('type','leadership')->load('attendances.user');
    $eventVenues=Event::venueChoices($leadershipEvents->pluck('venue'));
    $eventCalendar=$this->eventCalendar($r,$leadershipEvents);
+   $eventCalendar['management']=$this->eventManagementData($leadershipEvents);
   }
   $assignments=Assignment::with(['user','attendances','journals'])->latest()->get();$students=User::where('account_type','student')->get();
   $checkedStudent=null;
@@ -677,6 +678,22 @@ class StaffPortalController extends Controller
    $query->where('semester',$semester)->where('academic_year',$year);
   }
   return $months+array_map(fn($term)=>implode(' · ',$term),$terms);
+ }
+ private function eventManagementData(Collection $events):array
+ {
+  $keys=$events->mapWithKeys(fn(Event $event)=>[$event->id=>'staff.event-source.'.$event->id]);
+  $settings=DB::table('settings')->whereIn('key',$keys->values())->pluck('value','key');
+  $sources=$keys->map(fn($key)=>json_decode($settings->get($key,'[]'),true)??[])->filter();
+  if($sources->isEmpty())return [];
+
+  $proposals=ServiceRequest::where('kind','activity')->whereKey($sources->pluck('proposal_id')->filter()->all())->get()->keyBy('id');
+  $reports=ServiceRequest::where('kind','activity')->where('details->completion_report',true)
+   ->whereIn('details->event_id',$sources->keys()->all())->latest('id')->get()->groupBy(fn($report)=>$report->details['event_id']);
+  return $sources->map(fn($source,$id)=>[
+   'proposal'=>$proposals->get($source['proposal_id']??null),
+   'report_due_at'=>$source['report_due_at']??null,
+   'report'=>$reports->get($id)?->first(),
+  ])->all();
  }
  private function eventCalendar(Request $request,Collection $events):array
  {
@@ -1075,22 +1092,31 @@ class StaffPortalController extends Controller
  public function event(Request $r,Event $event){
   if($event->type==='seminar')return $r->boolean('seminar_form')?$this->seminar($r,$event):$this->updateSeminar($r,$event);
   $this->only($r,'slu_head');
-  $v=$r->validate(['title'=>'required|string|max:150','description'=>'required|string|max:3000','venue'=>'required|string|max:120','starts_at'=>'required|date','ends_at'=>'required|date|after:starts_at','capacity'=>'required|integer|between:1,5000','status'=>'required|in:published,draft,cancelled,completed']);
+  $r->merge(['_dialog'=>'event-'.$event->id]);
+  $action=$r->validate(['visibility_action'=>'nullable|in:publish,unpublish,archive'])['visibility_action']??null;
+  if($action)$r->merge(['status'=>match($action){'publish'=>'published','unpublish'=>'draft','archive'=>'completed'}]);
+  $v=$r->validate(['title'=>'required|string|max:150','description'=>'required|string|max:3000','venue'=>'required|string|max:120','starts_at'=>'required|date','ends_at'=>'required|date|after:starts_at','capacity'=>'required|integer|between:1,5000','status'=>'required|in:published,draft,cancelled,completed',
+   'points'=>'sometimes|required|integer|between:0,1000','participation_badge'=>'sometimes|nullable|string|max:80']);
   DB::transaction(function()use($r,$event,$v){
    $current=Event::lockForUpdate()->findOrFail($event->id);
-   abort_if($v['capacity']<$current->attendances()->count(),422);
+   $this->requireCondition($v['capacity'] >= $current->attendances()->count(),422,'Capacity cannot be lower than the number of registered participants.');
    if($v['status']==='completed'){
-    abort_unless($current->ends_at->lte(now()),422,'An event cannot be completed before its end time.');
+    $this->requireCondition($current->ends_at->lte(now())&&\Carbon\Carbon::parse($v['ends_at'])->lte(now()),422,'An event cannot be archived before its end time.');
     if(\App\Support\EventScoring::source($current)){
-     abort_unless(ServiceRequest::where('kind','activity')->where('details->completion_report',true)->where('details->event_id',$current->id)->where('status','approved')->exists(),422,'Complete the event report approval route first.');
+     $this->requireCondition(ServiceRequest::where('kind','activity')->where('details->completion_report',true)->where('details->event_id',$current->id)->where('status','approved')->exists(),422,'Complete the event report approval route first.');
     }
    }
    $previousVenue=$current->venue;
+   if(array_key_exists('participation_badge',$v)){
+    $v['metadata']=[...($current->metadata??[]),'participation_badge'=>$v['participation_badge']];
+    unset($v['participation_badge']);
+   }
    $current->update($v);
    if($current->wasChanged(['title','venue','starts_at','ends_at','status'])){
     $title=$current->title.($current->status==='cancelled'?' has been cancelled.':' has been updated.');
+    $studentPage=$current->status==='completed'?'archives':'events';
     $current->attendances()->where('status','<>','cancelled')->with('user')->each(
-     fn(Attendance $entry)=>\App\Support\StaffAlerts::account($entry->user,$title,'/portal/leadership/events#event-'.$current->id)
+     fn(Attendance $entry)=>\App\Support\StaffAlerts::account($entry->user,$title,'/portal/leadership/'.$studentPage.'#event-'.$current->id)
     );
    }
    if($current->type==='leadership'){
@@ -1099,7 +1125,7 @@ class StaffPortalController extends Controller
    }
    $this->audit($r,'event.update',(string)$current->id);
   });
-  return back()->with('success','Event saved.');
+  return back()->with(['success'=>'Event saved.','managed_event'=>$event->id]);
  }
  public function removeEventVenue(Request $r){
   $this->only($r,'slu_head');

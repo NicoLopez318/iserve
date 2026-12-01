@@ -60,9 +60,9 @@
                 @csrf
                 <label for="sfu-remarks">Reviewer Remarks</label>
                 <textarea id="sfu-remarks" name="review_note" minlength="5" maxlength="3000" placeholder="Add Remarks (Optional)">{{ old('review_note') }}</textarea>
-                @if(old('_dialog') !== 'sfu-validate')
+                @unless(in_array(old('_dialog'), ['sfu-validate', 'sfu-deny'], true))
                     @error('review_note')<p class="sfu-review-error" role="alert">{{ $message }}</p>@enderror
-                @endif
+                @endunless
             </form>
             @push('dialogs')
                 <dialog id="sfu-validate" aria-labelledby="sfu-validate-title">
@@ -77,12 +77,33 @@
                         <div class="actions"><button name="status" value="unit_approved">Validate Application</button></div>
                     </form>
                 </dialog>
+                @if(isset($reviewActions['rejected']))
+                    <dialog id="sfu-deny" aria-labelledby="sfu-deny-title">
+                        <button type="button" class="close-dialog" data-close aria-label="Close">×</button>
+                        <form class="panel" method="post" action="/staff/requests/{{ $item->id }}">
+                            @csrf
+                            <h2 id="sfu-deny-title">Deny Scholarship Application</h2>
+                            <p class="muted">The applicant will receive the reason for this decision.</p>
+                            <label class="field">Reason for denial
+                                <textarea name="review_note" minlength="5" maxlength="3000" required>{{ old('_dialog') === 'sfu-deny' ? old('review_note') : '' }}</textarea>
+                            </label>
+                            @if(old('_dialog') === 'sfu-deny')
+                                @error('review_note')<p class="sfu-review-error" role="alert">{{ $message }}</p>@enderror
+                            @endif
+                            <div class="actions">
+                                <button type="button" class="outline" data-close>Cancel</button>
+                                <button name="status" value="rejected">Deny Application</button>
+                            </div>
+                        </form>
+                    </dialog>
+                @endif
             @endpush
         @else
             <h3>Reviewer Remarks</h3>
             <p class="sfu-readonly-remarks">{{ $item->review_note ?: 'No reviewer remarks yet.' }}</p>
             <p class="sfu-review-state">{{ match($item->status) {
                 'approved' => 'This application has already been approved.',
+                'rejected' => 'This application was denied.',
                 'needs_revision' => 'Waiting for the applicant to resubmit.',
                 'unit_approved', 'awaiting_admin' => 'This application has passed SFU review.',
                 default => 'This application is outside the SFU review stage.',
@@ -95,5 +116,8 @@
         <button class="sfu-button sfu-outline" type="submit" name="status" value="needs_revision" @if($reviewAvailable) form="sfu-review-form" @else disabled @endif>Return for Compliance</button>
         <button class="sfu-button" type="button" @if($reviewAvailable) data-dialog="sfu-validate" @else disabled @endif>Validate Application</button>
     </div>
+    @if(isset($reviewActions['rejected']))
+        <div class="actions"><button class="sfu-button sfu-outline" type="button" data-dialog="sfu-deny">Deny Application</button></div>
+    @endif
     <p class="sfu-review-hint">Complete applications are normally processed within one day.</p>
 </section>

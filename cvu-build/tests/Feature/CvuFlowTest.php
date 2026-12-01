@@ -38,23 +38,24 @@ class CvuFlowTest extends TestCase {
   $image=fn()=>UploadedFile::fake()->createWithContent('duty.png',base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a17kAAAAASUVORK5CYII='));
   $page='/portal/values/community-service';
   $clock='/community/clock';
+  $position=['latitude'=>15.978321,'longitude'=>120.557432,'location_accuracy'=>12];
   $this->travelTo(now()->setTime(8,0));
   $this->actingAs($student)->get('/portal/values/violations')->assertOk()->assertSee('Campus conduct')->assertSee('Laboratory safety');
   $this->get('/portal/values')->assertOk()->assertSee('2 ACTIVE');
   $this->get($page.'?assignment='.$foreign->id)->assertNotFound();
-  $this->post($clock,['action'=>'in','assignment_id'=>$foreign->id,'photo'=>$image()])->assertNotFound();
-  $this->from($page)->post($clock,['action'=>'in','photo'=>$image()])->assertSessionHasErrors('workflow');
-  $this->post($clock,['action'=>'in','assignment_id'=>$first->id,'photo'=>$image()])->assertRedirect()->assertSessionHasNoErrors();
+  $this->post($clock,['action'=>'in','assignment_id'=>$foreign->id,'photo'=>$image()]+$position)->assertNotFound();
+  $this->from($page)->post($clock,['action'=>'in','photo'=>$image()]+$position)->assertSessionHasErrors('workflow');
+  $this->post($clock,['action'=>'in','assignment_id'=>$first->id,'photo'=>$image()]+$position)->assertRedirect()->assertSessionHasNoErrors();
   $this->get($page.'?assignment='.$second->id)->assertOk()->assertSee('Another violation has an open duty session.');
-  $this->post($clock,['action'=>'out','assignment_id'=>$second->id,'photo'=>$image()])->assertSessionHasErrors('workflow');
-  $this->post($clock,['action'=>'in','assignment_id'=>$second->id,'photo'=>$image()])->assertSessionHasErrors('workflow');
+  $this->post($clock,['action'=>'out','assignment_id'=>$second->id,'photo'=>$image()]+$position)->assertSessionHasErrors('workflow');
+  $this->post($clock,['action'=>'in','assignment_id'=>$second->id,'photo'=>$image()]+$position)->assertSessionHasErrors('workflow');
   $this->travel(120)->minutes();
-  $this->post($clock,['action'=>'out','assignment_id'=>$first->id,'photo'=>$image()])->assertRedirect()->assertSessionHasNoErrors();
+  $this->post($clock,['action'=>'out','assignment_id'=>$first->id,'photo'=>$image()]+$position)->assertRedirect()->assertSessionHasNoErrors();
   $session=$first->attendances()->sole();
   $this->assertSame(120,$session->minutes);
   $this->assertSame(0,$first->approvedMinutes());
   $session->update(['status'=>'approved']);
-  $this->post($clock,['action'=>'in','assignment_id'=>$second->id,'photo'=>$image()])->assertRedirect()->assertSessionHasNoErrors();
+  $this->post($clock,['action'=>'in','assignment_id'=>$second->id,'photo'=>$image()]+$position)->assertRedirect()->assertSessionHasNoErrors();
   $this->assertSame(0,$second->approvedMinutes());
   $journal=['module'=>2,'answer'=>str_repeat('My service learning reflection. ',3)];
   $this->post('/community/journal',$journal+['assignment_id'=>$second->id])->assertSessionHasErrors('workflow');
@@ -74,22 +75,34 @@ class CvuFlowTest extends TestCase {
 
   $this->travelTo(now()->setTime(23,55));
   $page='/portal/values/community-service';
-  $this->actingAs($student)->get($page)->assertOk()->assertSee('Record Time In first.');
-  $this->post('/community/clock',['action'=>'in','photo'=>UploadedFile::fake()->createWithContent('in.png',$photo)])
+  $position=['latitude'=>15.978321,'longitude'=>120.557432,'location_accuracy'=>12.5];
+  $this->actingAs($student)->get($page)->assertOk()->assertSee('Record Time In first.')->assertSee('data-attendance-location',false);
+  $this->from($page)->post('/community/clock',['action'=>'in','photo'=>UploadedFile::fake()->createWithContent('in.png',$photo)])
+   ->assertSessionHasErrors(['latitude','longitude','location_accuracy']);
+  $this->assertDatabaseCount('attendances',0);
+  $this->post('/community/clock',['action'=>'in','photo'=>UploadedFile::fake()->createWithContent('in.png',$photo)]+$position)
    ->assertRedirect()->assertSessionHasNoErrors();
   $this->assertSame(0,$head->notifications()->count());
   $this->travel(10)->minutes();
   $this->get($page)->assertOk()->assertSee('Time In is already recorded. Use Time Out to close the session.')
    ->assertSee('name="action" value="out"',false);
   $this->post('/community/clock',['action'=>'out','photo'=>UploadedFile::fake()->createWithContent('out.png',$photo)])
+   ->assertSessionHasErrors('latitude');
+  $this->assertNull(Attendance::sole()->time_out);
+  $this->post('/community/clock',['action'=>'out','photo'=>UploadedFile::fake()->createWithContent('out.png',$photo),'latitude'=>15.977]+$position)
    ->assertRedirect()->assertSessionHasNoErrors();
-  $this->assertSame(10,Attendance::sole()->minutes);
+  $log=Attendance::sole();
+  $this->assertSame(10,$log->minutes);
+  $this->assertSame(['latitude'=>15.978321,'longitude'=>120.557432,'accuracy_m'=>12.5],$log->check_in_location);
+  $this->assertSame(['latitude'=>15.977,'longitude'=>120.557432,'accuracy_m'=>12.5],$log->check_out_location);
+  $disk->assertExists([$log->photo_in,$log->photo_out]);
   $notification=$head->notifications()->sole();
   $this->assertStringEndsWith('/workspace/community#attendance-verification',$notification->data['url']);
   $this->assertSame(0,$muted->notifications()->count());
   $disk->delete($disk->allFiles());
  }
  public function test_event_clock_explains_its_window_and_shows_saved_times():void {
+  Storage::fake('local');
   $organization=Organization::create(['name'=>'Outreach Club']);
   $student=$this->person(data:['organization_id'=>$organization->id]);
   $event=Event::create(['title'=>'Outreach Test','description'=>'Community outreach','venue'=>'Campus',
@@ -98,15 +111,28 @@ class CvuFlowTest extends TestCase {
   $action='/events/'.$event->id;
 
   $this->actingAs($student)->post($action,['action'=>'join'])->assertRedirect()->assertSessionHasNoErrors();
-  $this->get($page)->assertOk()->assertSee('Time In opens');
+  $this->get($page)->assertOk()->assertSee('Time In opens')->assertSeeText('Check-in photo');
   $this->travelTo($event->starts_at->copy()->addMinute());
   $this->get($page)->assertOk()->assertSee('name="action" value="in"',false);
-  $this->post($action,['action'=>'in'])->assertRedirect()->assertSessionHasNoErrors();
+  $this->from($page)->post($action,['action'=>'in'])->assertSessionHasErrors(['photo','latitude','longitude']);
+  $position=['latitude'=>15.97621,'longitude'=>120.57131,'location_accuracy'=>12.5];
+  $photo=fn()=>UploadedFile::fake()->createWithContent('check-in.png',base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a17kAAAAASUVORK5CYII='));
+  $this->post($action,[...$position,'latitude'=>91,'action'=>'in','photo'=>$photo()])
+   ->assertSessionHasErrors('latitude')->assertSessionMissing('_old_input.longitude');
+  $this->assertNull(Attendance::sole()->time_in);
+  $this->post($action,$position+['action'=>'in','photo'=>$photo()])->assertRedirect()->assertSessionHasNoErrors();
+  $proof=Attendance::sole();
+  $this->assertSame(now()->toDateTimeString(),$proof->time_in->toDateTimeString());
+  $this->assertSame(['latitude'=>15.97621,'longitude'=>120.57131,'accuracy_m'=>12.5],$proof->check_in_location);
+  Storage::disk('local')->assertExists($proof->photo_in);
+  $this->post($action,$position+['action'=>'in','photo'=>$photo()])->assertSessionHasErrors('workflow');
+  $this->assertSame([$proof->photo_in],Storage::disk('local')->allFiles('attendance/events'));
   $this->get($page)->assertOk()->assertSee('name="action" value="out"',false);
   $this->travel(5)->minutes();
   $this->post($action,['action'=>'out'])->assertRedirect()->assertSessionHasNoErrors();
   $record=Attendance::sole();
-  $this->get($page)->assertOk()->assertSee($record->time_in->toAtomString())->assertSee($record->time_out->toAtomString());
+  $this->get($page)->assertOk()->assertSee($record->time_in->toAtomString())->assertSee($record->time_out->toAtomString())
+   ->assertSeeText('Location and photo submitted')->assertDontSeeText('120.57131');
   $this->assertSame(5,$record->minutes);
  }
  public function test_values_portal_requires_own_id_confirmation_and_active_record_without_extra_approval(){

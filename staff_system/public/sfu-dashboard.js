@@ -179,6 +179,66 @@ sfuValidationButton?.addEventListener('click', () => {
     document.querySelector('#sfu-validate textarea').value = document.querySelector('#sfu-remarks').value;
 });
 
+document.addEventListener('click', event => {
+    const link = event.target.closest('[data-event-edit]');
+    if (!link) return;
+
+    event.preventDefault();
+    const editor = document.getElementById(link.hash.slice(1));
+    editor.open = true;
+    editor.querySelector(`[name="${link.dataset.eventEdit}"]`).focus();
+});
+
+const createEvent = document.querySelector('[data-create-event]');
+if (createEvent) {
+    const preview = createEvent.querySelector('[data-event-preview]');
+    const dateFormat = new Intl.DateTimeFormat('en-PH', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+    const timeFormat = new Intl.DateTimeFormat('en-PH', { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'UTC' });
+    const monthFormat = new Intl.DateTimeFormat('en-PH', { month: 'short', timeZone: 'UTC' });
+
+    function previewDate(value) {
+        // The form uses Manila wall time. Keep those same clock values in the preview in any browser timezone.
+        const date = value ? new Date(value + 'Z') : null;
+        return date && Number.isFinite(date.valueOf()) ? date : null;
+    }
+
+    function updateEventPreview() {
+        const fields = new FormData(createEvent);
+        const startValue = fields.get('starts_at');
+        const endValue = fields.get('ends_at');
+        const start = previewDate(startValue);
+        const end = previewDate(endValue);
+        const past = fields.get('event_period') === 'past';
+        const description = fields.get('description').trim();
+        const scheduleStart = start ? `${dateFormat.format(start)} · ${timeFormat.format(start)}` : '';
+        const endDate = end && startValue.slice(0, 10) !== endValue.slice(0, 10) ? dateFormat.format(end) + ' · ' : '';
+        const scheduleEnd = end ? endDate + timeFormat.format(end) : '';
+
+        createEvent.querySelector('[data-preview-visibility]').textContent = past ? 'Event Archive' : 'Upcoming Events';
+        createEvent.querySelector('[data-preview-capacity]').textContent = fields.get('capacity') || '—';
+        createEvent.querySelector('[data-create-event-submit]').textContent = past ? 'Save to Archive' : 'Publish Now';
+        preview.querySelector('[data-preview-day]').textContent = start ? start.getUTCDate() : '—';
+        preview.querySelector('[data-preview-month]').textContent = start ? monthFormat.format(start) : '';
+        preview.querySelector('[data-preview-title]').textContent = fields.get('title').trim() || 'Event title';
+        preview.querySelector('[data-preview-schedule]').textContent = scheduleStart
+            ? [scheduleStart, scheduleEnd].filter(Boolean).join(' – ') : 'Select a date and time';
+        preview.querySelector('[data-preview-venue]').textContent = fields.get('venue')?.trim() || 'Select or enter a venue';
+        const badge = fields.get('participation_badge').trim();
+        const rewards = fields.get('points') ? [`Earn ${fields.get('points')} EXP`] : [];
+        if (badge) rewards.push(`${badge} badge`);
+        preview.querySelector('[data-preview-rewards]').textContent = rewards.join(' · ');
+        const previewDescription = preview.querySelector('[data-preview-description]');
+        previewDescription.textContent = description;
+        previewDescription.hidden = !description;
+    }
+
+    preview.hidden = false;
+    createEvent.addEventListener('input', updateEventPreview);
+    createEvent.addEventListener('change', updateEventPreview);
+    createEvent.querySelector('[data-venue-field]').addEventListener('venue-removed', updateEventPreview);
+    updateEventPreview();
+}
+
 const scholarForm = document.querySelector('#add-scholar form');
 if (scholarForm) {
     const fileInputs = [...scholarForm.querySelectorAll('input[type="file"]')];

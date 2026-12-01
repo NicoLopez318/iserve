@@ -17,7 +17,8 @@ class StaffController extends Controller {
  }
  public function review(Request $r,ServiceRequest $serviceRequest){
   $this->requireCondition(in_array($r->user()->role,['admin','assistant'])||$serviceRequest->office()===$r->user()->role,403);
-  $isMembershipRejection=$r->user()->role==='admin'&&$serviceRequest->kind==='leadership'&&$r->input('status')==='rejected';
+  $requiresRejectionReason=$r->input('status')==='rejected'
+   &&($serviceRequest->kind==='scholarship'||($r->user()->role==='admin'&&$serviceRequest->kind==='leadership'));
   $unitApproval=in_array($r->input('status'),['unit_approved','approved'],true);
   $remarksOptional=$unitApproval&&match($serviceRequest->kind){
    'scholarship'=>$r->user()->role==='sfu_head',
@@ -29,7 +30,7 @@ class StaffController extends Controller {
   $v=$r->validate(
    ['status'=>'required|in:in_review,needs_revision,unit_approved,awaiting_admin,approved,rejected','review_note'=>($remarksOptional?'nullable':'required').'|string|min:5|max:3000','discount_rate'=>'nullable|integer|between:0,100','identity_verified'=>'nullable|boolean','hymn_completed'=>'nullable|boolean','awarded_points'=>'nullable|integer|between:-1000,1000'],
    [],
-   $isMembershipRejection?['review_note'=>'reason for rejection']:[]
+   $requiresRejectionReason?['review_note'=>'reason for rejection']:[]
   );
   $note=$v['review_note']??null;
   // Preserve the unit-head API action while distinguishing it from final approval.
@@ -84,6 +85,24 @@ class StaffController extends Controller {
     $subject='iServe '.$title;
     if($v['status']==='approved')$message=trim("Your request is approved. You will receive an update when the replacement ID is reprinted.\n\n".$message);
    }
+   if($q->kind==='scholarship'){
+    $title=match($q->status){
+     'unit_approved'=>'Scholarship application approved by SFU',
+     'awaiting_admin'=>'Scholarship application forwarded for final review',
+     'approved'=>'Scholarship application approved',
+     'rejected'=>'Scholarship application denied',
+     'needs_revision'=>'Scholarship application requires changes',
+     default=>'Scholarship application under review',
+    }.': '.$q->ticket;
+    $subject='iServe '.$title;
+    $statusText=$title.'.';
+    $message=trim(match($q->status){
+     'unit_approved'=>'The SFU Head validated your application. Final approval is still pending.',
+     'approved'=>'Your '.$details['discount_rate'].'% tuition discount was approved.',
+     'rejected'=>'Your scholarship application was denied.',
+     default=>'',
+    }."\n\n".$message);
+   }
    if($q->user->preferences['in_app']??true)$q->user->notifications()->create(['id'=>Str::uuid(),'type'=>'request','data'=>['title'=>$title,'url'=>$studentUrl,'message'=>$message]]);
    \App\Support\TransactionEmail::sendAfterCommit(
     $q->user,
@@ -129,18 +148,37 @@ class StaffController extends Controller {
  public function attendance(Request $r,Attendance $attendance){
   $this->office($r,$attendance->assignment_id||$attendance->event?->type==='seminar'?'cvu_head':'slu_head');$r->validate(['status'=>'required|in:approved,rejected','review_note'=>'required|string|min:5|max:1000']);
   DB::transaction(function()use($r,$attendance){
-   $a=Attendance::lockForUpdate()->findOrFail($attendance->id);$this->requireCondition($a->status==='pending'&&($a->time_out||$a->event?->type==='seminar'),422);
+   $event=$attendance->event?->type==='leadership'?Event::lockForUpdate()->findOrFail($attendance->event_id):$attendance->event;
+   $a=Attendance::lockForUpdate()->findOrFail($attendance->id);
+   $a->setRelation('event',$event);
+   $this->requireCondition($a->status==='pending'&&($a->time_out||$a->event?->type==='seminar'),422);
    if($a->event?->type==='seminar'){
     $this->requireCondition($a->event->status!=='cancelled'&&($r->status!=='approved'||$a->event->starts_at->lte(now())),422,'Seminar attendance can be verified only after the seminar starts.');
     if($r->status==='rejected'){$q=ServiceRequest::where('kind','seminar')->where('user_id',$a->user_id)->where('details->event_id',$a->event_id)->whereNotIn('status',['cancelled','rejected'])->latest('id')->lockForUpdate()->first();if($q){$q->update(['status'=>'needs_revision','review_note'=>$r->review_note,'reviewed_by'=>$r->user()->id,'reviewed_at'=>now()]);$this->audit($r,'request.needs_revision',$q->ticket,$r->review_note);if($q->user->preferences['in_app']??true)$q->user->notifications()->create(['id'=>Str::uuid(),'type'=>'request','data'=>json_encode(['title'=>'Seminar attendance requires revision','url'=>rtrim(env('USER_PORTAL_URL','http://127.0.0.1:8001'),'/').'/requests/'.$q->id,'message'=>$r->review_note])]);}}
    }
-   if($a->event_id&&$a->event->type!=='seminar')$this->requireCondition($a->reflection,422,'A reflection is required.');
-   $a->update($r->only('status','review_note'));
-   if($a->event_id&&$a->event->type!=='seminar'&&$r->status==='approved')Point::firstOrCreate(['source'=>'attendance:'.$a->id],['user_id'=>$a->user_id,'amount'=>$a->event->points,'reason'=>$a->event->title]);
+   if($a->event?->type==='leadership'&&$r->status==='approved'){
+    $this->requireCondition(in_array($a->event->status,['published','completed'],true),422,'Only published or completed events can be verified.');
+    $this->requireCondition($a->time_in&&$a->time_out->gte($a->time_in),422,'Recorded Time In and Time Out are required.');
+    $this->requireCondition(filled($a->reflection),422,'The student must submit the event reflection before verification.');
+    $r->validate([
+     'participation_confirmed'=>'accepted',
+     'task_confirmed'=>'accepted',
+    ],[],['participation_confirmed'=>'event participation','task_confirmed'=>'task completion']);
+   }
+   $decision=$r->only('status','review_note');
+   if($event&&$event->type!=='seminar'&&$r->status==='approved'){
+    $decision['awarded_badge']=$event->metadata['participation_badge']??null;
+    Point::firstOrCreate(['source'=>'attendance:'.$a->id],['user_id'=>$a->user_id,'amount'=>$event->points,'reason'=>$event->title]);
+   }
+   $a->update($decision);
    $this->audit($r,'attendance.'.$r->status,(string)$a->id,$r->review_note);
    if($a->assignment_id||$a->event?->type==='leadership'){
-    $path=$a->assignment_id?'/portal/values/community-service?assignment='.$a->assignment_id:'/portal/leadership/events#event-'.$a->event_id;
-    \App\Support\StaffAlerts::account($a->user,'Attendance '.$a->status,$path,message:$r->review_note);
+    $eventPage=$a->event?->status==='completed'?'archives':'events';
+    $path=$a->assignment_id?'/portal/values/community-service?assignment='.$a->assignment_id:'/portal/leadership/'.$eventPage.'#event-'.$a->event_id;
+    $title=$a->event?->type==='leadership'
+     ?($a->status==='approved'?'Event participation and task verified: ':'Event task returned for revision: ').$a->event->title
+     :'Attendance '.$a->status;
+    \App\Support\StaffAlerts::account($a->user,$title,$path,message:$r->review_note);
    }
   });
   $response=back()->with('success','Attendance reviewed.');
@@ -174,6 +212,7 @@ class StaffController extends Controller {
    'starts_at'=>'bail|required|date_format:'.$dateTimeFormats.($isPast?'|before:now':'|after:now'),
    'ends_at'=>'bail|required|date_format:'.$dateTimeFormats.($isPast?'|before_or_equal:now':''),
    'points'=>'bail|required|integer|between:0,1000',
+   'participation_badge'=>'nullable|string|max:80',
    'capacity'=>'bail|required|integer|between:1,5000',
    'type'=>'required|in:leadership,seminar',
    'custom_venue'=>'sometimes|boolean',
@@ -202,8 +241,9 @@ class StaffController extends Controller {
     $validator->errors()->add('ends_at','The end date and time must be after the start date and time.');
    }
   });
-  $v=$validator->validateWithBag($isPast?'createPastEvent':'createEvent');
-  unset($v['custom_venue'],$v['event_period']);
+  $v=$validator->validateWithBag('createEvent');
+  if($v['type']==='leadership'&&filled($v['participation_badge']??null))$v['metadata']=['participation_badge'=>$v['participation_badge']];
+  unset($v['custom_venue'],$v['event_period'],$v['participation_badge']);
   $v['status']=$isPast?'completed':'published';
   DB::transaction(function()use($r,$v){
    $e=Event::create($v);
@@ -225,7 +265,7 @@ class StaffController extends Controller {
   $this->requireCondition(in_array($side,['in','out'],true),404);
   $path=$attendance->{'photo_'.$side};
   $this->requireCondition($path&&Storage::exists($path),404);
-  if(!$r->boolean('preview'))return Storage::download($path);
+  if(!$r->boolean('preview'))return Storage::download($path,null,['Cache-Control'=>'private, no-store']);
 
   $mime=Storage::mimeType($path);
   $this->requireCondition(in_array($mime,['image/jpeg','image/png','image/webp','image/gif','image/bmp','image/x-ms-bmp'],true),404);

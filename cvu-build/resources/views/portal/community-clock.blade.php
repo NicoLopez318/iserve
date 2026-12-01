@@ -28,7 +28,7 @@
                 <button type="button" class="btn {{ $action === 'in' ? 'green' : 'red' }}" disabled>{{ $label }}</button>
                 <p class="muted">{{ $reason }}</p>
             @else
-                <form action="/community/clock" method="post" enctype="multipart/form-data">
+                <form action="/community/clock" method="post" enctype="multipart/form-data" data-attendance-location>
                     @csrf
                     <input type="hidden" name="assignment_id" value="{{ $assignment->id }}">
                     <input type="hidden" name="action" value="{{ $action }}">
@@ -37,8 +37,12 @@
                         <span class="sr-only">Take or choose an evidence photo</span>
                         <input type="file" name="photo" accept="image/*" capture="user" required>
                     </label>
+                    @include('portal.attendance-location')
                     <button type="submit" class="btn {{ $action === 'in' ? 'green' : 'red' }}">{{ $label }}</button>
                 </form>
+            @endif
+            @if($displaySession?->{$action === 'in' ? 'check_in_location' : 'check_out_location'})
+                <p class="muted">{{ $label }} location and photo submitted.</p>
             @endif
         </section>
     @endforeach

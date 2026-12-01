@@ -95,10 +95,13 @@
                             <strong>{{ $log->time_in?->format('M j, Y g:i A') ?? 'Undated service log' }}</strong>
                             <small>{{ Str::headline($log->status) }}</small>
                             <div class="cvu-assignment-evidence">
-                                @foreach(['in' => 'Time In photo', 'out' => 'Time Out photo'] as $side => $label)
-                                    @if($log->{'photo_'.$side})
-                                        <a href="{{ url('/staff/attendance/'.$log->id.'/evidence/'.$side) }}?preview=1" target="_blank" rel="noopener">{{ $label }}</a>
-                                    @endif
+                                @foreach(['in' => 'Time In', 'out' => 'Time Out'] as $side => $label)
+                                    <div>
+                                        @if($log->{'photo_'.$side})
+                                            <a href="{{ url('/staff/attendance/'.$log->id.'/evidence/'.$side) }}?preview=1" target="_blank" rel="noopener">{{ $label }} photo</a>
+                                        @endif
+                                        @include('workspace.community-log-location', ['time' => $log->{'time_'.$side}, 'location' => $side === 'in' ? $log->check_in_location : $log->check_out_location])
+                                    </div>
                                 @endforeach
                                 @if($log->status === 'pending' && $log->time_out)
                                     <a href="#service-log-{{ $log->id }}" data-close>Review log</a>
