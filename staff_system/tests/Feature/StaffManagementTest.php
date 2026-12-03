@@ -323,7 +323,11 @@ class StaffManagementTest extends TestCase {
   $review='/staff/requests/'.$application->id;
   $dashboard='/workspace/dashboard?review='.$application->id;
   $queue='/workspace/applications?review='.$application->id;
-  $this->actingAs($head)->get($dashboard)->assertOk()->assertSeeHtml('form="sfu-review-form"')
+  $this->actingAs($head)->get('/workspace/dashboard')->assertOk()
+   ->assertSeeHtml('href="'.url($dashboard).'" aria-label="Review TFD-REMARKS"')
+   ->assertDontSeeHtml('id="transaction-review"');
+  $this->get($dashboard)->assertOk()->assertSeeHtml('id="transaction-review" class="sfu-review-dialog" open data-auto-open')
+   ->assertSeeHtml('form="sfu-review-form"')->assertSeeHtml('action="'.$review.'"')
    ->assertSeeHtml('data-dialog="sfu-validate"')->assertSeeHtml('data-dialog="sfu-deny"');
   $this->get($queue)->assertOk()->assertSeeHtml('class="sfu-review-dialog"')->assertSeeText('Requirement Checklist')
    ->assertSeeHtml('form="sfu-review-form"')->assertSeeHtml('id="sfu-validate"');
@@ -341,7 +345,8 @@ class StaffManagementTest extends TestCase {
   $this->assertSame('Scholarship application approved by SFU: TFD-REMARKS',$notice['title']);
   $this->assertStringContainsString('Final approval is still pending.',$notice['message']);
   $this->assertStringEndsWith('/requests/'.$application->id,$notice['url']);
-  $this->get($dashboard)->assertOk()->assertSeeText('Return for Compliance')->assertSeeText('Validate Application')
+  $this->get($dashboard)->assertOk()->assertSeeHtml('aria-label="View TFD-REMARKS"')
+   ->assertSeeText('Return for Compliance')->assertSeeText('Validate Application')
    ->assertSeeText('Complete applications are normally processed within one day.')
    ->assertSeeText('This application has passed SFU review.')
    ->assertSeeHtml('value="needs_revision"  disabled')->assertDontSeeHtml('data-dialog="sfu-validate"');

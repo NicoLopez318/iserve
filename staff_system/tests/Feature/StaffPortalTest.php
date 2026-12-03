@@ -8,6 +8,35 @@ use App\Http\Controllers\StaffPortalController;
 class StaffPortalTest extends TestCase {
  use RefreshDatabase;
  private function actor(string $role):User{return User::create(['name'=>$role,'email'=>uniqid().'@example.test','username'=>uniqid('staff'),'password'=>'TestingPassword123!','role'=>$role,'account_type'=>$role==='student'?'student':'employee','profile_complete'=>true,'email_verified_at'=>now(),'preferences'=>['email'=>false,'in_app'=>true]]);}
+ public function test_admin_dashboard_filters_inbox_and_keeps_filters_when_starting_review():void
+ {
+  $admin=$this->actor('admin');
+  $fields=['academic_year'=>'2026-2027','semester'=>'1st Semester','summary'=>'Example report summary for administrative review.','status'=>'awaiting_admin'];
+  $awaiting=Report::create($fields+['user_id'=>$this->actor('sfu_head')->id,'title'=>'Tuition review report','snapshot'=>['records'=>[]]]);
+  $started=Report::create($fields+['user_id'=>$this->actor('cvu_head')->id,'title'=>'Values activity report',
+   'snapshot'=>['records'=>[],'admin_review_started_at'=>now()->toIso8601String()]]);
+  DB::table('audit_logs')->insert(['user_id'=>$this->actor('assistant')->id,'action'=>'report.awaiting_admin',
+   'subject'=>'report:'.$awaiting->id,'created_at'=>now()]);
+  $dashboard='/workspace/dashboard';
+  $this->actingAs($admin)->get($dashboard)->assertOk()->assertSee('Reports Inbox')->assertSee('Unit Review')
+   ->assertSee('Recent Transactions')->assertSee('Upcoming Deadlines')->assertSee('Start Review')->assertSee('Continue Review');
+
+  $reference='RPT-SFU-'.str_pad($awaiting->id,4,'0',STR_PAD_LEFT);
+  $query=http_build_query(['unit'=>'SFU','search'=>$reference,'status'=>'awaiting_review']);
+  $this->get($dashboard.'?'.$query)->assertOk()
+   ->assertSee('Showing 1–1 of 1 reports')->assertSee('/workspace/report/'.$awaiting->id.'/start')
+   ->assertDontSee('Continue Review');
+  $this->get($dashboard.'?unit=CVU&status=under_admin_review')->assertOk()
+   ->assertSee('Continue Review')->assertDontSee('Start Review');
+  $this->get($dashboard.'?search=RPT-CVU-'.str_pad($awaiting->id,4,'0',STR_PAD_LEFT))
+   ->assertOk()->assertSee('No reports found.');
+
+  $details=$dashboard.'?'.$query.'&report='.$awaiting->id;
+  $this->post('/workspace/report/'.$awaiting->id.'/start?'.$query,['page'=>'dashboard'])->assertRedirect($details);
+  $this->get($details)->assertOk()->assertSeeHtml('id="report-review"')->assertSee($awaiting->summary);
+  $this->assertNotEmpty($awaiting->fresh()->snapshot['admin_review_started_at']);
+  $this->assertSame('awaiting_admin',$started->fresh()->status);
+ }
  public function test_admin_can_browse_organization_documents_across_all_submission_statuses():void
  {
   Storage::fake('local');

@@ -171,6 +171,7 @@ class StaffPortalController extends Controller
 
  public function page(Request $r,string $page='dashboard'){
   $menus=self::menus($r->user()->role);abort_unless(isset($menus[$page]),404);
+  $adminDashboard=$page==='dashboard'&&$r->user()->role==='admin';
   $sfuDashboard=$page==='dashboard'&&$r->user()->role==='sfu_head';
   $sluDashboard=$page==='dashboard'&&$r->user()->role==='slu_head';
   $cvuDashboard=$page==='dashboard'&&$r->user()->role==='cvu_head';
@@ -262,17 +263,36 @@ class StaffPortalController extends Controller
    ->paginate($queueSize,['*'],'transactions')->withQueryString();
   if(($sfuQueue&&!$sfuDashboard)||$membershipTab||$sluProposals||$sluAchievements||$page==='points')$requests->appends(['review'=>null,'report'=>null]);
   $reportQuery=$this->reports($r)->when($unit,fn($q)=>$q->whereHas('user',fn($u)=>$u->where('role',$unit)));
+  $dashboardUnits=['CVU'=>'cvu_head','SFU'=>'sfu_head','SLU'=>'slu_head'];
+  if($adminDashboard && is_string($unitFilter=$r->query('unit')) && isset($dashboardUnits[$unitFilter])){
+   $reportQuery->whereHas('user',fn($users)=>$users->where('role',$dashboardUnits[$unitFilter]));
+  }
   $reportPeriods=$sluReports||$cvuReportHistory?$this->filterReportPeriod($r,$reportQuery,includeMonths:$sluReports):[];
   $sluReportActivity=$sluReports?$this->scope($r)->selectRaw('kind, count(*) as total')->groupBy('kind')->pluck('total','kind'):collect();
   if($r->filled('search')){
    $search=$r->string('search')->trim()->toString();
    $reportId=($sluReports||$cvuReports)&&preg_match('/\A(?:RPT-(?:SLU|CVU)-)?([0-9]+)\z/i',$search,$matches)?(int)$matches[1]:null;
-   $reportQuery->where(fn($q)=>$q->where('title','like','%'.$search.'%')->when($reportId,fn($match)=>$match->orWhere('id',$reportId)));
+   $reportUnit=null;
+   if($adminDashboard && preg_match('/\A(?:RPT-(CVU|SFU|SLU)-)?([0-9]+)\z/i',$search,$matches)){
+    $reportId=(int)$matches[2];
+    $reportUnit=$dashboardUnits[strtoupper($matches[1])]??null;
+   }
+   $reportQuery->where(fn($q)=>$q->where('title','like','%'.$search.'%')->when($reportId,fn($match)=>$match
+    ->orWhere(fn($byId)=>$byId->whereKey($reportId)->when($reportUnit,fn($byUnit)=>$byUnit->whereHas('user',fn($users)=>$users->where('role',$reportUnit))))));
   }
-  $reports=$reportQuery->when($r->filled('status'),fn($q)=>$q->where('status',$r->status))
+  $reports=$reportQuery->when($r->filled('status'),function($query)use($r,$adminDashboard){
+    $status=$r->string('status')->toString();
+    if(!$adminDashboard || !in_array($status,['awaiting_review','under_admin_review'],true)){
+     return $query->where('status',$status);
+    }
+    $query->where('status','awaiting_admin');
+    return $status==='awaiting_review'
+     ? $query->whereNull('snapshot->admin_review_started_at')
+     : $query->whereNotNull('snapshot->admin_review_started_at');
+   })
    ->when($sfuReports&&$r->filled('semester'),fn($q)=>$q->where('semester',$r->string('semester')->toString()))
-   ->latest()->when($sluReports||$cvuReports,fn($q)=>$q->orderByDesc('id'))->paginate(in_array($r->user()->role,['admin','assistant'])?4:5,['*'],'reports');
-  $reports->appends($sfuReports||$sluReports||$cvuReports?$r->except(['report','review','history_report']):$r->query());
+   ->latest()->when($adminDashboard||$sluReports||$cvuReports,fn($q)=>$q->orderByDesc('id'))->paginate(in_array($r->user()->role,['admin','assistant'])?4:5,['*'],'reports');
+  $reports->appends($adminDashboard||$sfuReports||$sluReports||$cvuReports?$r->except(['report','review','history_report']):$r->query());
   $cvuHistoryReport=null;
   $cvuReportSubmissionDates=collect();
   if($cvuReportHistory){
@@ -350,6 +370,7 @@ class StaffPortalController extends Controller
   $unitSettings=$page==='settings'&&in_array($r->user()->role,['cvu_head','sfu_head','slu_head'],true);
   $audit=DB::table('audit_logs')->when(!in_array($r->user()->role,['admin','assistant']),fn($q)=>$q->where('user_id',$r->user()->id))
    ->when($unitSettings,fn($q)=>$q->where('action','account.login'))->latest('id')->limit($unitSettings?20:80)->get();
+  $adminOverview=$adminDashboard?$this->adminDashboardOverview(array_reverse($dashboardUnits,true),$reports,$audit):null;
   $contentLibrary=$page==='content'?$this->contentLibrary($r):null;
   $slots=array_map(fn($slot)=>[...$slot,'end'=>$slot['end']??'—'],$this->metadata('clearance-slots'));$rules=$this->metadata('points-rules');
   $clearanceBookings=$cvuClearance&&($availabilityDate||$r->query('panel')==='reschedule')?ServiceRequest::where('kind','clearance')
@@ -357,6 +378,7 @@ class StaffPortalController extends Controller
    ->countBy(fn($item)=>($item->details['appointment_date']??'').' '.($item->details['schedule']??'')):collect();
   $clearanceAvailability=$availabilityDate?$this->clearanceAvailability($slots,$clearanceBookings,$clearanceFilters):null;
   $designs=json_decode(file_get_contents(base_path('design-pages.json')),true);$design=$designs[$r->user()->role][$page]??['title'=>$menus[$page],'description'=>''];
+  if($adminDashboard)$design['description']='Review assistant-verified reports and monitor all three units.';
   if($availabilityDate)$design['description']='Set office hours and available dates for clearance appointments.';
   if($cvuReports)$design['description']='Compile unit activity reports and submit them for review.';
   if($unitSettings&&$r->user()->role==='cvu_head')$design['description']='Manage your account, preferences, and security.';
@@ -407,7 +429,31 @@ class StaffPortalController extends Controller
   $sluActivity=$sluDashboard?$this->sluActivity($r):collect();
   $orgDirectory=$sluOrganizations&&!$membershipTab?$this->organizationDirectory($r,$organizations,$organizationPoints):null;
   $orgForm=$sluOrganizations?$this->organizationFormOptions():null;
-  return view('workspace.page',compact('selectedReport','reportHistory','selectedRequest','selectedHistory','page','menus','design','requests','reports','reportPeriods','sluReportActivity','cvuReportHistory','cvuReportPreview','cvuHistoryReport','cvuReportSubmissionDates','counts','reportCounts','organizations','events','eventVenues','eventCalendar','seminarOverview','assignments','students','attendance','journals','points','leadershipPoints','scoringPublication','scoringHistory','audit','contentLibrary','slots','clearanceBookings','clearanceAvailability','canConfirmClearance','canConfirmSelectedClearance','rules','sfuPrograms','sfuSummary','fullSluQueue','fullProposalQueue','sluDeadlines','sluActivity','membershipTab','orgDirectory','orgForm','achievementCategories','achievementMatch','cvuSummary','cvuReviewQueue','cvuCommunityStats','archivedRequestCount','communityHourLimits','checkedStudent','community'));
+  return view('workspace.page',compact('selectedReport','reportHistory','selectedRequest','selectedHistory','page','menus','design','requests','reports','reportPeriods','sluReportActivity','cvuReportHistory','cvuReportPreview','cvuHistoryReport','cvuReportSubmissionDates','counts','reportCounts','organizations','events','eventVenues','eventCalendar','seminarOverview','assignments','students','attendance','journals','points','leadershipPoints','scoringPublication','scoringHistory','audit','contentLibrary','slots','clearanceBookings','clearanceAvailability','canConfirmClearance','canConfirmSelectedClearance','rules','sfuPrograms','sfuSummary','fullSluQueue','fullProposalQueue','sluDeadlines','sluActivity','membershipTab','orgDirectory','orgForm','achievementCategories','achievementMatch','cvuSummary','cvuReviewQueue','cvuCommunityStats','archivedRequestCount','communityHourLimits','checkedStudent','community','adminOverview'));
+ }
+
+ private function adminDashboardOverview(array $units,LengthAwarePaginator $reports,Collection $audit):array
+ {
+  $byUnit=Report::query()->join('users','users.id','=','reports.user_id')->whereIn('users.role',array_values($units));
+  $counts=(clone $byUnit)->selectRaw('users.role, reports.status, count(*) as total')
+   ->groupBy('users.role','reports.status')->get()->groupBy('role')->map(fn($rows)=>$rows->pluck('total','status'));
+  $started=$byUnit->where('reports.status','awaiting_admin')->whereNotNull('reports.snapshot->admin_review_started_at')
+   ->selectRaw('users.role, count(*) as total')->groupBy('users.role')->pluck('total','role');
+  $unitReview=collect($units)->map(function($role)use($counts,$started){
+   $statuses=$counts->get($role,collect());
+   $inReview=(int)$started->get($role,0);
+   return [(int)$statuses->get('awaiting_admin',0)-$inReview,$inReview,$statuses->get('assistant_revision',0),$statuses->get('approved',0),$statuses->sum()];
+  });
+  $received=DB::table('audit_logs')->where('action','report.awaiting_admin')
+   ->whereIn('subject',$reports->getCollection()->map(fn(Report $report)=>'report:'.$report->id))
+   ->groupBy('subject')->selectRaw('subject, max(created_at) as received_at')->pluck('received_at','subject');
+  $recent=$audit->reject(fn($entry)=>str_starts_with($entry->action,'account.'))->take(3);
+  $recentReports=Report::with('user')->whereKey($recent->pluck('subject')->filter(fn($subject)=>preg_match('/^report:[0-9]+$/',$subject))
+   ->map(fn($subject)=>(int)Str::after($subject,':'))->values()->all())->get()->keyBy('id');
+  $deadlines=Report::where('status','awaiting_admin')->where('created_at','>=',now()->subDay())
+   ->oldest()->orderBy('id')->limit(2)->get();
+
+  return compact('unitReview','received','recent','recentReports','deadlines');
  }
 
  private function cvuReportPreviewData(Request $request):array
@@ -970,7 +1016,12 @@ class StaffPortalController extends Controller
   return redirect('/workspace/request/'.$serviceRequest->id.'/slip')->with('success',$message);
  }
  public function report(Request $r,Report $report){abort_unless(in_array($r->user()->role,['admin','assistant'])||$report->user_id===$r->user()->id,403);$report->load('user');$history=DB::table('audit_logs')->leftJoin('users','users.id','=','audit_logs.user_id')->where('subject','report:'.$report->id)->select('audit_logs.*','users.name')->orderBy('audit_logs.id')->get();return view('workspace.report',['item'=>$report,'history'=>$history,'menus'=>self::menus($r->user()->role)]);}
- public function reportStart(Request $r,Report $report){$this->only($r,'admin');DB::transaction(function()use($r,$report){$q=Report::lockForUpdate()->findOrFail($report->id);abort_unless($q->status==='awaiting_admin',422);$snapshot=$q->snapshot;if(!isset($snapshot['records']))$snapshot=['records'=>$snapshot,'version'=>1];if(!isset($snapshot['admin_review_started_at'])){$snapshot['admin_review_started_at']=now()->toIso8601String();$q->update(['snapshot'=>$snapshot]);$this->audit($r,'report.review_started','report:'.$q->id);}});return redirect(isset(self::menus($r->user()->role)[$r->input('page')??''])?'/workspace/'.$r->input('page').'?report='.$report->id:'/workspace/report/'.$report->id);}
+ public function reportStart(Request $r,Report $report){$this->only($r,'admin');DB::transaction(function()use($r,$report){$q=Report::lockForUpdate()->findOrFail($report->id);abort_unless($q->status==='awaiting_admin',422);$snapshot=$q->snapshot;if(!isset($snapshot['records']))$snapshot=['records'=>$snapshot,'version'=>1];if(!isset($snapshot['admin_review_started_at'])){$snapshot['admin_review_started_at']=now()->toIso8601String();$q->update(['snapshot'=>$snapshot]);$this->audit($r,'report.review_started','report:'.$q->id);}});
+  $page=$r->string('page')->toString();
+  if(!isset(self::menus('admin')[$page]))return redirect('/workspace/report/'.$report->id);
+  $filters=$page==='dashboard'?array_filter($r->query(),fn($value,$key)=>is_scalar($value)&&in_array($key,['unit','search','status','reports'],true),ARRAY_FILTER_USE_BOTH):[];
+  return redirect(url()->query('/workspace/'.$page,$filters+['report'=>$report->id]));
+ }
  public function reportStore(Request $r){
   $role=$r->user()->role;
   abort_unless(in_array($role,['cvu_head','slu_head','sfu_head']),403);

@@ -42,7 +42,7 @@
                 @forelse($requests as $application)
                     @php
                         $submissionCount = count(array_intersect_key(array_filter($application->files ?? []), $requiredDocuments));
-                        $rowAction = ($fullQueue ?? false) && !$application->reviewActions(auth()->user()) ? 'View' : 'Review';
+                        $rowAction = $application->reviewActions(auth()->user()) ? 'Review' : 'View';
                     @endphp
                     <tr>
                         <td>{{ $application->ticket }}</td>

@@ -12,7 +12,11 @@
 <div class="sfu-grid">
     @include('workspace.sfu-application-queue')
 
-    @include('workspace.sfu-review-panel')
+    @if($selectedRequest && request()->filled('review') && !request()->filled('report'))
+        @include('workspace.sfu-review-dialog')
+    @else
+        @include('workspace.sfu-review-panel')
+    @endif
 
     <section class="sfu-panel sfu-summary" aria-labelledby="sfu-summary-title">
         <h2 id="sfu-summary-title">Semester Summary</h2>

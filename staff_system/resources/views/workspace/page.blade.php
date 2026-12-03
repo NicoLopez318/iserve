@@ -2,7 +2,9 @@
 @section('content')
 @php($role=auth()->user()->role)
 @php($monitor=in_array($role,['admin','assistant']))
-@if($role === 'cvu_head' && $page === 'dashboard')
+@if($role === 'admin' && $page === 'dashboard')
+ @include('workspace.admin-dashboard')
+@elseif($role === 'cvu_head' && $page === 'dashboard')
  @include('workspace.cvu-dashboard')
 @elseif($role === 'cvu_head' && in_array($page, ['complaints', 'lost-found', 'readmission', 'id-replacement'], true))
  @include('workspace.cvu-request-list')
@@ -19,10 +21,7 @@
  @include('workspace.sfu-application-queue', ['fullQueue' => true])
  @include('workspace.drafts',['draftKind'=>'scholar'])
  @if($selectedRequest)
- <dialog id="transaction-review" class="sfu-review-dialog" open data-auto-open aria-labelledby="sfu-review-title">
-     <a class="close-dialog" href="{{ request()->fullUrlWithoutQuery(['review','report']) }}" aria-label="Close application review">×</a>
-     @include('workspace.sfu-review-panel')
- </dialog>
+     @include('workspace.sfu-review-dialog')
  @endif
 @elseif($role === 'sfu_head' && $page === 'reports')
  @include('workspace.sfu-reports')
