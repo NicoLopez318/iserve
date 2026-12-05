@@ -1,5 +1,6 @@
 <?php
 return [
+ 'academic_year_start_month'=>8,
  'staff_url'=>env('STAFF_PORTAL_URL',env('APP_URL','http://127.0.0.1:8002')),
  'student_url'=>env('USER_PORTAL_URL','http://127.0.0.1:8001'),
  'id_replacement_affidavit_reasons'=>['Lost','Stolen'],

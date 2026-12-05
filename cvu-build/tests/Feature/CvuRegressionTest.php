@@ -15,15 +15,76 @@ class CvuRegressionTest extends TestCase {
  private function record(User $u):Assignment {return Assignment::create(['user_id'=>$u->id,'record_number'=>uniqid('CV-'),'offense'=>'Conduct','severity'=>'Minor','department'=>'IT','supervisor'=>'Unit Head','required_minutes'=>120]);}
  private function request(User $u,string $kind,array $details=[]):ServiceRequest {return ServiceRequest::create(['user_id'=>$u->id,'kind'=>$kind,'ticket'=>uniqid('CVU-'),'details'=>$details]);}
  private function photo():UploadedFile {return UploadedFile::fake()->createWithContent('evidence.png',base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lGQAAAAASUVORK5CYII='));}
+ public function test_cvu_transaction_forms_mark_required_fields():void
+ {
+  $student=$this->person();
+  $student->update(['values_verified_at'=>null]);
+  $event=$this->seminar();
+  $marker='<span class="required-mark" aria-hidden="true">*</span>';
+  $this->actingAs($student);
+  foreach([
+   '/apply/complaint'=>'Specify your complaint type', '/apply/lost'=>'Item Name', '/apply/found'=>'Item Name',
+   '/apply/readmission'=>'Subject Code', '/apply/id-replacement'=>'Receipt Number', '/community-link'=>'Student ID',
+   '/apply/clearance'=>'Select Date', '/apply/seminar?event='.$event->id=>'Student ID',
+  ] as $page=>$requiredLabel){
+   $form=$this->get($page)->assertOk()->assertSeeText('Fields marked with an asterisk');
+   $this->assertMatchesRegularExpression('/'.preg_quote($requiredLabel,'/').'\s+'.preg_quote($marker,'/').'/',$form->getContent());
+  }
+  $lost=$this->get('/apply/lost')->assertOk();
+  $found=$this->get('/apply/found')->assertOk();
+  $this->assertDoesNotMatchRegularExpression('/Item photo \(optional\)\s*<span class="required-mark"/',$lost->getContent());
+  $this->assertMatchesRegularExpression('/Item photo\s*<span class="required-mark"/',$found->getContent());
+ }
+
+ public function test_found_item_requires_an_image_and_recovers_missing_photo_on_resubmission():void
+ {
+  $student=$this->person();
+  $form='/apply/found';
+  $payload=['declaration'=>1,'details'=>[
+   'item_name'=>'Wallet','incident_date'=>today()->toDateString(),'location'=>'Lobby',
+   'description'=>'Found a wallet near the lobby entrance.','contact'=>'Student affairs office',
+  ]];
+  $this->actingAs($student)->from($form)->post($form,$payload)
+   ->assertRedirect($form)->assertSessionHasErrors('documents.item_photo');
+  $pdf=UploadedFile::fake()->createWithContent('document.pdf',"%PDF-1.4\n");
+  $renamedPdf=new UploadedFile($pdf->getPathname(),'item.jpg','image/jpeg',UPLOAD_ERR_OK,true);
+  $this->post($form,$payload+['documents'=>['item_photo'=>$renamedPdf]])
+   ->assertRedirect($form)->assertSessionHasErrors('documents.item_photo');
+  $this->assertDatabaseCount('service_requests',0);
+  $this->assertSame([],Storage::allFiles('requests'));
+
+  $this->post($form,$payload+['documents'=>['item_photo'=>$this->photo()]])->assertRedirect()->assertSessionHasNoErrors();
+  $request=$student->requests()->sole();
+  $photoPath=$request->files['item_photo']['path'];
+  $page='/requests/'.$request->id;
+  $revision=['revision'=>'Added more details about where the item was found.'];
+  $request->update(['status'=>'needs_revision']);
+  $this->from($page)->post($page.'/revise',$revision)->assertRedirect($page)->assertSessionHasNoErrors();
+  $this->assertSame($photoPath,$request->fresh()->files['item_photo']['path']);
+
+  $request->refresh()->update(['status'=>'needs_revision']);
+  Storage::delete($photoPath);
+  $this->get($page)->assertOk()->assertSeeHtml('name="documents[item_photo]" accept=".jpg,.jpeg,.png"');
+  $this->post($page.'/revise',$revision)->assertRedirect($page)->assertSessionHasErrors('documents.item_photo');
+  $this->assertSame('needs_revision',$request->fresh()->status);
+  $this->post($page.'/revise',$revision+['documents'=>['item_photo'=>$this->photo()]])
+   ->assertRedirect($page)->assertSessionHasNoErrors();
+  Storage::assertExists($request->fresh()->files['item_photo']['path']);
+ }
+
  public function test_id_replacement_records_the_payment_and_requires_an_affidavit_for_missing_ids():void
  {
   $student=$this->person();
   $head=$this->person('cvu_head');
   $page='/apply/id-replacement';
   $details=['replacement_reason'=>'Lost','incident_date'=>today()->toDateString(),'description'=>'My ID went missing on campus.'];
-  $this->actingAs($student)->get($page)->assertOk()->assertSee('Receipt Number')->assertSee('Affidavit of loss');
+  $form=$this->actingAs($student)->get($page)->assertOk()->assertSee('Receipt Number')->assertSee('Affidavit of loss');
+  $hiddenMarker='/<span\b(?=[^>]*\bdata-affidavit-mark\b)(?=[^>]*\shidden\b)[^>]*>/';
+  $this->assertMatchesRegularExpression($hiddenMarker,$form->getContent());
   $this->from($page)->post($page,['declaration'=>1,'details'=>$details])
    ->assertRedirect($page)->assertSessionHasErrors(['details.receipt_number','details.payment_amount','documents.evidence']);
+  $form=$this->get($page)->assertOk()->assertSeeHtml('data-affidavit-mark');
+  $this->assertDoesNotMatchRegularExpression($hiddenMarker,$form->getContent());
   $payment=['receipt_number'=>'000123','payment_amount'=>'125.50'];
   $this->post($page,['declaration'=>1,'details'=>[...$details,...$payment,'replacement_reason'=>'Stolen']])
    ->assertRedirect($page)->assertSessionHasErrors('documents.evidence');

@@ -34,7 +34,7 @@ class LeadershipOnboardingTest extends TestCase
         $this->get('/')->assertOk()->assertSee('Choose a Unit')->assertSee('/apply/leadership');
         $form = $this->get('/apply/leadership')->assertOk()
             ->assertSee('Student Leadership Information')->assertDontSee('Profile Setup')
-            ->assertSee('Fields marked with an asterisk')->assertSee('data-leadership-missing',false);
+            ->assertSee('Fields marked with an asterisk')->assertSee('upload-validation.js');
         $this->assertSame(6, substr_count($form->getContent(), 'class="leadership-required-mark" aria-hidden="true"'));
         $this->get('/portal/leadership')->assertRedirect('/apply/leadership');
     }

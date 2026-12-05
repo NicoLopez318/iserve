@@ -317,6 +317,23 @@ class StaffManagementTest extends TestCase {
   $this->get($url.'&report='.$report->id)->assertOk()->assertSeeHtml('id="report-review"');
  }
 
+ public function test_sfu_review_previews_all_files_in_a_scholarship_requirement():void {
+  Storage::fake('local');
+  $files=[];
+  foreach(['application'=>'application.pdf','photo'=>'photo.png','registration'=>'front.pdf','registration-2'=>'back.pdf'] as $key=>$name){
+   $path='requests/'.$name;
+   Storage::put($path,$name==='photo.png' ? base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lGQAAAAASUVORK5CYII=') : "%PDF-1.4\n");
+   $files[$key]=['path'=>$path,'name'=>$name];
+  }
+  $application=ServiceRequest::create(['user_id'=>$this->actor('student')->id,'ticket'=>'TFD-MULTI','kind'=>'scholarship','details'=>[],'files'=>$files]);
+  $this->actingAs($this->actor('sfu_head'))->get('/workspace/applications?review='.$application->id)
+   ->assertOk()->assertSeeText('3 of 3 Complete')->assertSeeTextInOrder(['Registration Form','front.pdf','back.pdf']);
+  foreach($files as $key=>$file){
+   $this->get(route('staff.requests.attachment-view',['serviceRequest'=>$application,'key'=>$key]))
+    ->assertOk()->assertHeader('Content-Type',$key==='photo'?'image/png':'application/pdf');
+  }
+ }
+
  public function test_sfu_validation_accepts_blank_remarks_and_compliance_requires_feedback():void {
   $head=$this->actor('sfu_head');$student=$this->actor('student');
   $application=ServiceRequest::create(['user_id'=>$student->id,'ticket'=>'TFD-REMARKS','kind'=>'scholarship','details'=>[]]);
@@ -1185,6 +1202,39 @@ class StaffManagementTest extends TestCase {
    ->assertViewHas('leadershipPoints',fn($data)=>$data['rankings']->pluck('organization.name')->all()===['Research Circle'])
    ->assertDontSeeText('Late Report Penalty');
   $this->get($url.'?review='.$pending->id)->assertOk()->assertSeeHtml('id="transaction-review"')->assertSeeText('RANK-PENDING');
+ }
+
+ public function test_slu_head_can_filter_organization_and_leader_rankings_by_academic_year():void {
+  $head=$this->actor('slu_head');
+  $alex=$this->actor('student');$bea=$this->actor('student');
+  $science=Organization::create(['name'=>'Science Society']);$arts=Organization::create(['name'=>'Arts Society']);
+  $alex->update(['name'=>'Alex','organization_id'=>$science->id]);
+  $bea->update(['name'=>'Bea','organization_id'=>$arts->id]);
+  $award=ServiceRequest::create(['user_id'=>$alex->id,'kind'=>'achievement','ticket'=>'YEAR-AWARD','status'=>'approved',
+   'details'=>['academic_year'=>'2025 – 2026','semester'=>'2nd Semester','organization_id'=>$science->id]]);
+  $event=Event::create(['title'=>'July workshop','description'=>'Student activity','venue'=>'Lab','type'=>'leadership',
+   'starts_at'=>'2026-07-31 09:00','ends_at'=>'2026-07-31 11:00']);
+  $attendance=Attendance::create(['user_id'=>$alex->id,'event_id'=>$event->id,'status'=>'approved']);
+  foreach([
+   [$alex,'achievement:'.$award->id,70,'Delayed award','2026-08-02 10:00'],
+   [$alex,'attendance:'.$attendance->id,30,'July workshop attendance','2026-08-01 10:00'],
+   [$bea,'legacy-older',45,'Prior year credit','2026-07-31 09:00'],
+   [$bea,'legacy-newer',120,'New year credit','2026-08-01 09:00'],
+  ] as [$student,$source,$amount,$reason,$date]){
+   Point::create(['user_id'=>$student->id,'source'=>$source,'amount'=>$amount,'reason'=>$reason,'created_at'=>$date]);
+  }
+  $url='/workspace/points';
+  $this->actingAs($head)->get($url.'?academic_year=2025-2026')->assertOk()
+   ->assertSeeTextInOrder(['Science Society','100','Arts Society','45'])
+   ->assertSeeHtml('<option value="2025-2026" selected>2025-2026</option>')
+   ->assertSeeText('Delayed award')->assertDontSeeText('New year credit');
+  $this->get($url.'?academic_year=2025-2026&ranking=leaders')->assertOk()
+   ->assertSeeTextInOrder(['Student Leader','Alex','100','Bea','45']);
+  $this->get($url.'?academic_year=2026-2027&ranking=leaders&term='.urlencode('2nd Semester 2025-2026'))->assertOk()
+   ->assertSeeTextInOrder(['Bea','120'])
+   ->assertViewHas('leadershipPoints',fn($data)=>$data['leaders']->pluck('student.name')->all()===['Bea']);
+  $this->get($url.'?academic_year=2026-2027')->assertOk()->assertSeeTextInOrder(['Arts Society','120'])
+   ->assertViewHas('leadershipPoints',fn($data)=>$data['rankings']->pluck('organization.name')->all()===['Arts Society']);
  }
 
  public function test_scoring_rules_dialog_uses_saved_values_and_audit_history():void {

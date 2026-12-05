@@ -3,6 +3,7 @@ return [
  'staff_url'=>env('STAFF_PORTAL_URL','https://goldenrod-turkey-247730.hostingersite.com'),
  'student_url'=>env('USER_PORTAL_URL',env('APP_URL','http://127.0.0.1:8001')),
  'activity_capacity_max'=>1000,
+ 'photo_documents'=>['scholarship'=>'photo','lost'=>'item_photo','found'=>'item_photo'],
  'id_replacement_affidavit_reasons'=>['Lost','Stolen'],
  'id_replacement_payment_rules'=>[
   'details.receipt_number'=>'required|string|max:80',

@@ -60,20 +60,17 @@
             $path = $item->attachmentPath($key);
             $file = $files[$key] ?? null;
             $filename = $path ? (is_array($file) ? ($file['name'] ?? basename($path)) : basename($path)) : null;
-            $isImage = $path && in_array(strtolower(pathinfo($path, PATHINFO_EXTENSION)), ['png', 'jpg', 'jpeg'], true);
         @endphp
         <li>
             @include('workspace.slu-review-attachment')
-            @if($isImage)
-                @include('workspace.membership-image-preview')
-            @endif
+            @include('workspace.membership-file-preview')
         </li>
     @endforeach
 </ul>
 @if($otherAttachments)
     <details>
         <summary>Additional Attachments</summary>
-        @include('workspace.membership-attachments', ['attachments' => $otherAttachments])
+        @include('workspace.membership-attachments', ['attachments' => $otherAttachments, 'showMembershipPreview' => true])
     </details>
 @endif
 

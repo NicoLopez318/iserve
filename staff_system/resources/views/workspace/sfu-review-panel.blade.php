@@ -20,7 +20,11 @@
         @php
             $item = $selectedRequest;
             $files = $item->files ?? [];
-            $checklist = $documents + collect($files)->mapWithKeys(fn($file, $key) => [$key => str($key)->headline()->toString()])->all();
+            $fileGroups = collect($files)->groupBy(
+                fn($file, $key) => preg_replace('/^(application|photo|registration)-\d+$/D', '$1', $key),
+                preserveKeys: true,
+            );
+            $checklist = $documents + $fileGroups->keys()->mapWithKeys(fn($key) => [$key => str($key)->headline()->toString()])->all();
         @endphp
         <div class="sfu-review-identity">
             <a class="sfu-ticket" href="/workspace/request/{{ $item->id }}" title="Open application details and all review actions">{{ $item->ticket }}</a>
@@ -36,18 +40,22 @@
         <ul class="sfu-checklist">
             @foreach($checklist as $key => $label)
                 @php
-                    $file = $files[$key] ?? null;
+                    $attachments = $fileGroups->get($key);
                 @endphp
                 <li>
-                    <img class="sfu-check" src="/staff-assets/{{ $file ? '21-4770.svg' : '21-4776.svg' }}" alt="{{ $file ? 'Submitted' : 'Not submitted' }}">
+                    <img class="sfu-check" src="/staff-assets/{{ $attachments ? '21-4770.svg' : '21-4776.svg' }}" alt="{{ $attachments ? 'Submitted' : 'Not submitted' }}">
                     <span>{{ $label }}</span>
-                    @if($file)
-                        @php
-                            $fileSize = is_array($file) ? ($file['size'] ?? null) : null;
-                        @endphp
-                        <a class="sfu-attachment" href="{{ route('staff.requests.attachment-view', ['serviceRequest' => $item, 'key' => $key]) }}" target="_blank" rel="noopener" aria-label="Open {{ $label }}">
-                            <img src="/staff-assets/21-4782.svg" alt="">{{ $fileSize ? '('.number_format($fileSize / 1048576, 1).' MB)' : 'View' }}
-                        </a>
+                    @if($attachments)
+                        <div class="sfu-attachment-list">
+                            @foreach($attachments as $attachmentKey => $file)
+                                @php
+                                    $name = is_array($file) ? ($file['name'] ?? null) : null;
+                                @endphp
+                                <a class="sfu-attachment" href="{{ route('staff.requests.attachment-view', ['serviceRequest' => $item, 'key' => $attachmentKey]) }}" target="_blank" rel="noopener" aria-label="Open {{ $label }}{{ $name ? ': '.$name : '' }}">
+                                    <img src="/staff-assets/21-4782.svg" alt="">{{ $name ?: 'View' }}
+                                </a>
+                            @endforeach
+                        </div>
                     @else
                         <span class="sfu-attachment sfu-attachment-missing" aria-hidden="true"><img src="/staff-assets/21-4782.svg" alt="">—</span>
                     @endif

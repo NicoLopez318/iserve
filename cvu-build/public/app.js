@@ -28,7 +28,6 @@ document.addEventListener('DOMContentLoaded',()=>{
    button.textContent = 'Please wait…';
   });
  }));
- document.querySelectorAll('input[type=file]').forEach(i=>i.addEventListener('change',()=>{i.setCustomValidity([...i.files].some(f=>f.size>Number(i.dataset.maxMb||5)*1024*1024)?`Each file must be under ${i.dataset.maxMb||5} MB.`:'');i.reportValidity();}));
 });
 
 window.addEventListener('pageshow', () => {
@@ -126,7 +125,12 @@ document.addEventListener('DOMContentLoaded',()=>{
   if (affidavit) {
    const reason = form.elements.namedItem('details[replacement_reason]');
    const affidavitReasons = affidavit.dataset.affidavitReasons.split(',');
-   const updateAffidavitRequirement = () => { affidavit.required = affidavitReasons.includes(reason.value); };
+   const marker = form.querySelector('[data-affidavit-mark]');
+   const updateAffidavitRequirement = () => {
+    const required = affidavitReasons.includes(reason.value);
+    affidavit.required = required;
+    if (marker) marker.hidden = !required;
+   };
    reason.addEventListener('change', updateAffidavitRequirement);
    updateAffidavitRequirement();
   }

@@ -8,6 +8,8 @@ Route::middleware(['auth','staff'])->group(function(){
  Route::get('/home',fn()=>redirect('/workspace'));
  Route::get('/workspace',[Portal::class,'page']);
  Route::get('/workspace/organization-documents',[Portal::class,'organizationDocuments'])->name('staff.organization-documents');
+ Route::get('/workspace/organization-documents/{serviceRequest}/{key}',[\App\Http\Controllers\RequestController::class,'organizationDocument'])->name('staff.organization-document');
+ Route::get('/workspace/organization-documents/{serviceRequest}/{key}/file',[\App\Http\Controllers\RequestController::class,'organizationDocumentFile'])->name('staff.organization-document.file');
  Route::get('/workspace/request/{serviceRequest}',[Portal::class,'request']);
  Route::post('/workspace/request/{serviceRequest}/note',[Portal::class,'requestNote']);
  Route::post('/workspace/request/{serviceRequest}/parent-guardian',[Portal::class,'complaintParentGuardian'])->name('staff.complaints.parent-guardian');

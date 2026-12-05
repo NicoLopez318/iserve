@@ -3,6 +3,7 @@
 namespace App\Support;
 
 use App\Models\{Attendance, Event, Organization, Point, ServiceRequest};
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
@@ -24,7 +25,7 @@ class LeadershipPoints
         return 0;
     }
 
-    public static function dashboard(Collection $organizations, Collection $points, string $term, string $department): array
+    public static function dashboard(Collection $organizations, Collection $points, string $term, string $department, string $academicYear = ''): array
     {
         $organizations = $organizations->keyBy('id');
         $metadata = DB::table('settings')->where('key', 'like', 'staff.organization.%')
@@ -33,8 +34,15 @@ class LeadershipPoints
             ->filter()->unique()->sort(SORT_NATURAL | SORT_FLAG_CASE);
 
         $ledger = self::ledger($points, $organizations);
+        $academicYears = $ledger->pluck('academic_year')->unique()->sortDesc();
+        $academicYear = self::normalizeAcademicYear($academicYear);
+        $ledger = $ledger->when($academicYear !== '', fn ($entries) => $entries->where('academic_year', $academicYear));
         $terms = $ledger->pluck('term')->filter()->unique()->sort(SORT_NATURAL | SORT_FLAG_CASE);
         $hasUnassigned = $ledger->contains(fn ($entry) => $entry['term'] === '');
+        $term = self::normalizeAcademicYear($term);
+        if ($academicYear !== '' && !$terms->containsStrict($term) && !($term === 'unassigned' && $hasUnassigned)) {
+            $term = '';
+        }
         $rankedOrganizations = $organizations->when($department !== '', fn ($list) => $list->filter(
             fn ($organization) => ($metadata->get('staff.organization.'.$organization->id)['college'] ?? '') === $department
         ));
@@ -43,6 +51,9 @@ class LeadershipPoints
             ->when($term !== '', fn ($entries) => $entries->where('term', $term === 'unassigned' ? '' : $term));
 
         $rankableLedger = $ledger->filter(fn ($entry) => $rankedOrganizations->has($entry['organization']?->id ?? 0));
+        if ($academicYear !== '') {
+            $rankedOrganizations = $rankedOrganizations->only($rankableLedger->pluck('organization.id')->unique()->all());
+        }
         $lastDay = $rankableLedger->max(fn ($entry) => $entry['point']->created_at->toDateString());
         $earlier = $rankableLedger->filter(fn ($entry) => $entry['point']->created_at->toDateString() < $lastDay);
         $previous = $earlier->isEmpty() ? collect() : self::rank($rankedOrganizations, $earlier)->pluck('rank', 'organization.id');
@@ -57,7 +68,19 @@ class LeadershipPoints
         $calculationValid = $rankings->sum('total') === $rankableLedger->sum('amount')
             && $rankings->every(fn ($row) => $row['total'] === $row['participation'] + $row['achievement'] + $row['adjustment']);
 
-        return compact('rankings', 'ledger', 'departments', 'terms', 'hasUnassigned', 'calculationValid');
+        $leaders = $ledger->filter(function ($entry) {
+            $student = $entry['point']->user;
+
+            return $student?->account_type === 'student' && !$student->isStaff();
+        })->groupBy('point.user_id')->map(fn (Collection $entries) => [
+            'student' => $entries->first()['point']->user,
+            'organization' => $organizations->get($entries->first()['point']->user->organization_id ?? 0),
+            'total' => $entries->sum('amount'),
+        ])->sort(fn ($left, $right) => ($right['total'] <=> $left['total'])
+            ?: strnatcasecmp($left['student']->name, $right['student']->name)
+            ?: ($left['student']->id <=> $right['student']->id))->values();
+
+        return compact('rankings', 'leaders', 'ledger', 'departments', 'academicYears', 'academicYear', 'terms', 'term', 'hasUnassigned', 'calculationValid');
     }
 
     private static function ledger(Collection $points, Collection $organizations): Collection
@@ -72,8 +95,9 @@ class LeadershipPoints
         $eventSources = DB::table('settings')->whereIn('key', $eventIds->map(fn ($id) => 'staff.event-source.'.$id)->all())
             ->pluck('value', 'key')->map(fn ($value) => json_decode($value, true)['proposal_id'] ?? null);
         $proposals = ServiceRequest::where('kind', 'activity')->whereKey($eventSources->filter()->unique()->values()->all())->get()->keyBy('id');
+        $startMonth = (int) config('portal.academic_year_start_month');
 
-        return $points->map(function (Point $point) use ($organizations, $requests, $attendance, $events, $eventSources, $proposals) {
+        return $points->map(function (Point $point) use ($organizations, $requests, $attendance, $events, $eventSources, $proposals, $startMonth) {
             [$source, $reference] = array_pad(explode(':', $point->source, 2), 2, null);
             $request = $source === 'achievement' ? $requests->get($reference ?? 0) : null;
             $event = match ($source) {
@@ -93,17 +117,36 @@ class LeadershipPoints
             };
             $proposal = $event ? $proposals->get($eventSources->get('staff.event-source.'.$event->id) ?? 0) : null;
             $details = $request?->details ?? array_replace($proposal?->details ?? [], $event?->metadata ?? []);
-            $term = filled($details['academic_year'] ?? null)
-                ? implode(' ', array_filter([$details['semester'] ?? null, $details['academic_year']])) : '';
-            $organization = $organizations->get($point->user?->organization_id ?? 0);
+            $recordedYear = self::normalizeAcademicYear($details['academic_year'] ?? '');
+            $term = $recordedYear !== ''
+                ? implode(' ', array_filter([$details['semester'] ?? null, $recordedYear])) : '';
+            $sourceDate = $event?->starts_at ?? $point->created_at;
+            $achievementDate = $details['achievement_date'] ?? '';
+            if ($bucket === 'achievement' && is_string($achievementDate) && CarbonImmutable::canBeCreatedFromFormat($achievementDate, 'Y-m-d')) {
+                $sourceDate = CarbonImmutable::createFromFormat('Y-m-d', $achievementDate);
+            }
+            $startYear = $sourceDate->year - (int) ($sourceDate->month < $startMonth);
+            $academicYear = $recordedYear ?: $startYear.'-'.($startYear + 1);
+            $recordedOrganization = match ($source) {
+                'achievement' => $request?->details['organization_id'] ?? null,
+                'event-completion', 'completion-report' => $proposal?->details['organization_id'] ?? null,
+                default => null,
+            };
+            $organization = $organizations->get($recordedOrganization ?? $point->user?->organization_id ?? 0);
             $url = match (true) {
                 $request !== null => url('/workspace/request/'.$request->id),
                 $event?->type === 'leadership' => url('/workspace/events').'#event-'.$event->id.($source === 'attendance' ? '-attendance' : '-entry'),
                 default => null,
             };
 
-            return compact('point', 'organization', 'bucket', 'type', 'origin', 'term', 'url', 'amount');
+            return compact('point', 'organization', 'bucket', 'type', 'origin', 'term', 'url', 'amount')
+                + ['academic_year' => $academicYear];
         });
+    }
+
+    private static function normalizeAcademicYear(string $year): string
+    {
+        return preg_replace('/\s*[-\x{2010}-\x{2015}]\s*/u', '-', trim($year));
     }
 
     private static function rank(Collection $organizations, Collection $ledger): Collection

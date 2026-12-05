@@ -31,7 +31,11 @@
                         <tr>
                             <td>{{ $organization?->name ?? 'Organization not recorded' }}<small>{{ $submission->user?->name }}</small></td>
                             <td>
-                                <a href="/workspace/request/{{ $submission->id }}"><strong>{{ $details['title'] ?? $submission->ticket }}</strong></a>
+                                @if(in_array(auth()->user()->role, ['admin', 'assistant', 'slu_head'], true))
+                                    <a href="/workspace/request/{{ $submission->id }}"><strong>{{ $details['title'] ?? $submission->ticket }}</strong></a>
+                                @else
+                                    <strong>{{ $details['title'] ?? $submission->ticket }}</strong>
+                                @endif
                                 <small>{{ $category }} · {{ $submission->ticket }} · {{ $submission->created_at->format('M j, Y') }}</small>
                             </td>
                             <td><span class="status {{ $submission->status }}">{{ str($submission->status)->headline() }}</span></td>
@@ -40,8 +44,8 @@
                                     @if($path = $submission->attachmentPath($key))
                                         @php($filename = basename(is_array($attachment) ? ($attachment['name'] ?? $path) : $path))
                                         @php($label = config('portal.documents.'.$submission->kind, [])[$key] ?? str($key)->headline())
-                                        <a class="file" href="{{ route('staff.requests.attachment-view', ['serviceRequest'=>$submission, 'key'=>$key]) }}" target="_blank" rel="noopener">
-                                            <span><strong>{{ $label }}</strong><small>{{ $filename }}</small></span><small>View / Download</small>
+                                        <a class="file" href="{{ route('staff.organization-document', ['serviceRequest'=>$submission, 'key'=>$key, 'page'=>$submissions->currentPage()] + $filters) }}">
+                                            <span><strong>{{ $label }}</strong><small>{{ $filename }}</small></span><small>Preview</small>
                                         </a>
                                     @endif
                                 @endforeach

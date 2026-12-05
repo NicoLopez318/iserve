@@ -52,7 +52,12 @@ class RequestController extends Controller {
    $rules['details.capacity']='required|integer|min:1|max:'.config('portal.activity_capacity_max');
    $rules['details.off_campus']='sometimes|boolean';
   }
-  foreach(config('portal.documents.'.$kind,[]) as $key=>$label)$rules['documents.'.$key]=(in_array($kind.'.'.$key,config('portal.optional_documents'))?'nullable':'required').'|file|mimes:pdf,jpg,jpeg,png|max:'.($kind==='activity'?'10240':'5120');
+  foreach(config('portal.documents.'.$kind,[]) as $key=>$label){
+   $presence=in_array($kind.'.'.$key,config('portal.optional_documents'))?'nullable':'required';
+   $rules['documents.'.$key]=$presence.'|'.($key===config('portal.photo_documents.'.$kind)
+    ?'image|mimes:jpg,jpeg,png|max:5120'
+    :'file|mimes:pdf,jpg,jpeg,png|max:'.($kind==='activity'?'10240':'5120'));
+  }
   if($kind==='id-replacement'){
    $rules+=config('portal.id_replacement_payment_rules');
    $rules['documents.evidence']='required_if:details.replacement_reason,'.implode(',',config('portal.id_replacement_affidavit_reasons')).'|nullable|file|mimes:pdf,jpg,jpeg,png|max:5120';
@@ -60,7 +65,10 @@ class RequestController extends Controller {
   $v=$r->validate($rules,[
    'details.other_complaint.required'=>'Enter your complaint type when you select Others.',
    'documents.evidence.required_if'=>'Upload an affidavit of loss for a lost or stolen ID.',
-  ],['details.other_complaint'=>'custom complaint type','details.receipt_number'=>'receipt number','details.payment_amount'=>'payment amount']);$draft=$kind==='activity'?DB::table('proposal_drafts')->where('user_id',$r->user()->id)->first():null;$paths=$draft?json_decode($draft->files,true):[];$newPaths=[];
+   'documents.item_photo.required'=>'Upload a photo of the found item.',
+   'documents.item_photo.image'=>'The item photo must be a JPG or PNG image.',
+   'documents.item_photo.mimes'=>'The item photo must be a JPG or PNG image.',
+  ],['documents.item_photo'=>'item photo','details.other_complaint'=>'custom complaint type','details.receipt_number'=>'receipt number','details.payment_amount'=>'payment amount']);$draft=$kind==='activity'?DB::table('proposal_drafts')->where('user_id',$r->user()->id)->first():null;$paths=$draft?json_decode($draft->files,true):[];$newPaths=[];
   try{
    foreach($r->file('documents',[]) as $key=>$f)if(isset($rules['documents.'.$key])){
     $path=$f->store('requests');
@@ -128,6 +136,15 @@ class RequestController extends Controller {
   $isCompletionReport=!empty($serviceRequest->details['completion_report']);
   $types=$isCompletionReport?'pdf,docx,png,jpg,jpeg':'pdf,png,jpg,jpeg';
   $rules=['revision'=>'required|string|min:10|max:5000','documents.*'=>'nullable|file|mimes:'.$types.'|max:'.($serviceRequest->kind==='activity'?'10240':'5120')];
+  if($photoKey=config('portal.photo_documents.'.$serviceRequest->kind)){
+   $presence=$serviceRequest->needsRequiredPhoto()?'required':'nullable';
+   $rules['documents.'.$photoKey]=$presence.'|image|mimes:jpg,jpeg,png|max:5120';
+   if($serviceRequest->kind==='scholarship'){
+    foreach(array_keys($serviceRequest->files??[]) as $key){
+     if(preg_match('/^photo-\d+$/D',$key))$rules['documents.'.$key]='nullable|image|mimes:jpg,jpeg,png|max:5120';
+    }
+   }
+  }
   if($serviceRequest->kind==='id-replacement'){
    foreach(config('portal.id_replacement_payment_rules') as $field=>$rule){
     $rules[$field]=filled(data_get($serviceRequest,$field))?'sometimes|'.$rule:$rule;
@@ -136,7 +153,9 @@ class RequestController extends Controller {
    if(in_array($serviceRequest->details['replacement_reason']??null,config('portal.id_replacement_affidavit_reasons'),true)
     &&blank(is_array($evidence)?($evidence['path']??null):$evidence))$rules['documents.evidence']='required|file|mimes:pdf,jpg,jpeg,png|max:5120';
   }
-  $v=$r->validate($rules,['documents.evidence.required'=>'Upload an affidavit of loss for a lost or stolen ID.'],['details.receipt_number'=>'receipt number','details.payment_amount'=>'payment amount']);
+  $v=$r->validate($rules,['documents.evidence.required'=>'Upload an affidavit of loss for a lost or stolen ID.'],[
+   'documents.photo'=>'1×1 ID photo','documents.item_photo'=>'item photo','details.receipt_number'=>'receipt number','details.payment_amount'=>'payment amount',
+  ]);
   $files=$serviceRequest->files??[];$stored=[];$replaced=[];
   $allowed=$isCompletionReport?['completion_report']:array_unique([...array_keys(config('portal.documents.'.$serviceRequest->kind,[])),...array_keys($files)]);
   foreach(array_keys($r->file('documents',[])) as $key)$this->requireCondition(in_array($key,$allowed,true),422,'Unknown document requirement.');
@@ -162,7 +181,13 @@ class RequestController extends Controller {
   foreach($replaced as $path)Storage::delete($path);
   return back()->with('success','Revision sent for review.');
  }
- public function download(Request $r,ServiceRequest $serviceRequest,string $key){$this->access($r,$serviceRequest);$file=$serviceRequest->files[$key]??null;$this->requireCondition($file&&Storage::exists($file['path']),404);return Storage::download($file['path'],basename($file['name']));}
+ public function download(Request $r,ServiceRequest $serviceRequest,string $key){
+  $this->access($r,$serviceRequest);
+  $file=$serviceRequest->files[$key]??null;
+  $path=is_array($file)?($file['path']??null):$file;
+  $this->requireCondition(is_string($path)&&$path!==''&&Storage::exists($path),404);
+  return Storage::download($path,basename(is_array($file)?($file['name']??$path):$path));
+ }
  private function access(Request $r,ServiceRequest $q){$this->requireCondition($q->user_id===$r->user()->id||($r->user()->isStaff()&&(in_array($r->user()->role,['admin','assistant'])||$q->office()===$r->user()->role)),403);}
 }
 

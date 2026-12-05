@@ -1,6 +1,7 @@
 <?php
 namespace App\Http\Controllers;
 use App\Models\{ServiceRequest,Organization,Event};
+use App\Support\OrganizationDocumentText;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\{DB,Storage};
 use Illuminate\Support\Str;
@@ -125,6 +126,48 @@ class RequestController extends Controller {
  }
  public function viewAttachment(Request $r,ServiceRequest $serviceRequest,string $key){
   $file=$this->attachment($r,$serviceRequest,$key);
+  $mime=$this->attachmentMime($file);
+  if(!$this->canPreviewInline($mime)){
+   return Storage::download($file['path'],$file['name']);
+  }
+  return $this->inlineAttachment($file,$mime);
+ }
+ public function organizationDocument(Request $request,ServiceRequest $serviceRequest,string $key){
+  $file=$this->organizationAttachment($serviceRequest,$key);
+  $mime=$this->attachmentMime($file);
+  $text=null;
+  if(in_array($mime,['application/zip','application/vnd.openxmlformats-officedocument.wordprocessingml.document'],true)
+     &&strtolower(pathinfo($file['name'],PATHINFO_EXTENSION))==='docx'){
+   $text=OrganizationDocumentText::fromDocx($file['path']);
+  }
+  $preview=$this->canPreviewInline($mime) ? $mime : ($text!==null?'text/plain':null);
+  $menus=StaffPortalController::menus($request->user()->role);
+  $page='organization-documents';
+  $title='Document Preview';
+  $filters=$request->validate(['organization'=>'nullable|integer|min:1','search'=>'nullable|string|max:120','page'=>'nullable|integer|min:1']);
+
+  return response()->view('workspace.organization-document-preview',
+   compact('serviceRequest','key','file','preview','text','menus','page','title','filters'))
+   ->header('Cache-Control','private, no-store');
+ }
+ public function organizationDocumentFile(Request $request,ServiceRequest $serviceRequest,string $key){
+  $file=$this->organizationAttachment($serviceRequest,$key);
+  $mime=$this->attachmentMime($file);
+  if(!$request->boolean('download')&&$this->canPreviewInline($mime)){
+   return $this->inlineAttachment($file,$mime);
+  }
+  return Storage::download($file['path'],$file['name'],[
+   'Content-Type'=>'application/octet-stream','Cache-Control'=>'private, no-store','X-Content-Type-Options'=>'nosniff',
+  ]);
+ }
+ private function organizationAttachment(ServiceRequest $serviceRequest,string $key):array {
+  abort_unless(ServiceRequest::organizationSubmissions()->whereKey($serviceRequest->id)->exists(),404);
+  return $this->storedAttachment($serviceRequest,$key);
+ }
+ private function canPreviewInline(string $mime):bool {
+  return in_array($mime,['application/pdf','image/jpeg','image/png'],true);
+ }
+ private function attachmentMime(array $file):string {
   $stream=Storage::readStream($file['path']);
   abort_unless(is_resource($stream),404);
   try {
@@ -132,11 +175,7 @@ class RequestController extends Controller {
   } finally {
    fclose($stream);
   }
-  $mime=(new \finfo(FILEINFO_MIME_TYPE))->buffer($sample ?: '');
-  if(!in_array($mime,['application/pdf','image/jpeg','image/png'],true)){
-   return Storage::download($file['path'],$file['name']);
-  }
-  return $this->inlineAttachment($file,$mime);
+  return (new \finfo(FILEINFO_MIME_TYPE))->buffer($sample ?: '') ?: 'application/octet-stream';
  }
  private function inlineAttachment(array $file,string $mime){
   return Storage::response($file['path'],$file['name'],[
@@ -147,6 +186,9 @@ class RequestController extends Controller {
  }
  private function attachment(Request $r,ServiceRequest $serviceRequest,string $key):array {
   $this->access($r,$serviceRequest);
+  return $this->storedAttachment($serviceRequest,$key);
+ }
+ private function storedAttachment(ServiceRequest $serviceRequest,string $key):array {
   $file=$serviceRequest->files[$key]??null;
   $path=$serviceRequest->attachmentPath($key);
   abort_unless($path!==null&&Storage::exists($path),404);

@@ -5,7 +5,7 @@
 <title>Student Leadership Information · iServe</title>
 <link rel="stylesheet" href="{{ asset('app.css') }}">
 <link rel="stylesheet" href="{{ asset('leadership-onboarding.css') }}?v=20261120">
-<link rel="stylesheet" href="{{ asset('responsive.css') }}?v=20261112"></head>
+<link rel="stylesheet" href="{{ asset('responsive.css') }}?v=20261112"><script src="{{ asset('upload-validation.js') }}" defer></script></head>
 <body class="leadership-onboarding">
 <a class="leadership-home" href="/" aria-label="Return to home"><svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true"><path fill="currentColor" d="M12 2 2 11v11h7v-8h6v8h7V11L12 2Z"/></svg></a>
 <main class="leadership-form">
@@ -27,7 +27,7 @@
 </div>
 <div data-leadership-step="1" hidden>
 <h2>Upload your following requirements</h2>
-<p class="notice error" data-leadership-missing role="alert" hidden></p>
+
 @foreach(['endorsement'=>'Endorsement letter','candidacy'=>'Certificate of Candidacy','student_card'=>'Scanned Copy of ID','registration'=>'Scanned Copy of Enrollment form'] as $key=>$label)
 <div class="leadership-document-row">
 <label for="leadership-document-{{ $key }}">{{ $label }}</label>
@@ -40,5 +40,5 @@
 </form>
 </section>
 </main>
-<script src="{{ asset('leadership-onboarding.js') }}?v=20261120" defer></script>
+<script src="{{ asset('leadership-onboarding.js') }}?v=20261206" defer></script>
 </body></html>

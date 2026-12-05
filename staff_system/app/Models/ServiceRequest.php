@@ -3,6 +3,10 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 class ServiceRequest extends Model {
+ public function scopeOrganizationSubmissions(Builder $query):Builder {
+  return $query->whereIn('kind',['activity','achievement'])->where(fn(Builder $submissions)=>$submissions
+   ->whereNotNull('details->organization_id')->orWhereHas('user',fn(Builder $users)=>$users->whereNotNull('organization_id')));
+ }
  public const MEMBERSHIP_STATUSES=[
   'pending'=>'New','in_review'=>'For Review','needs_revision'=>'Incomplete','unit_approved'=>'Unit Approved',
   'awaiting_admin'=>'Under Admin Review','approved'=>'Approved','rejected'=>'Declined','cancelled'=>'Cancelled',

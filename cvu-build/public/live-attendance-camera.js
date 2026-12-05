@@ -13,6 +13,7 @@
     const clear = () => {
       input.value = '';
       input.setCustomValidity('');
+      input.dispatchEvent(new Event('change', {bubbles: true}));
       if (photoUrl) URL.revokeObjectURL(photoUrl);
       photoUrl = null;
       preview.hidden = true;
@@ -49,9 +50,10 @@
         canvas.getContext('2d').drawImage(video, 0, 0);
         const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.85));
         if (attempt !== generation) return;
-        if (!blob || blob.size > 5 * 1024 * 1024) throw new Error('capture');
+        if (!blob?.size || blob.size > 5 * 1024 * 1024) throw new Error('capture');
         const transfer = new DataTransfer(); transfer.items.add(new File([blob], 'attendance-camera.jpg', {type: 'image/jpeg'}));
         input.files = transfer.files; photoUrl = URL.createObjectURL(blob); preview.src = photoUrl; preview.hidden = false;
+        input.dispatchEvent(new Event('change', {bubbles: true}));
         stop(); video.hidden = true; capture.hidden = true; retake.hidden = false; status.textContent = 'Photo captured. You can now submit your attendance.';
       } catch { showFallback('Could not capture the photo.'); }
       finally { capture.disabled = false; }

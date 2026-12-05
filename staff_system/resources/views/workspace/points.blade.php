@@ -1,5 +1,8 @@
 @php
-    ['rankings' => $rankings, 'ledger' => $ledger, 'departments' => $departments, 'terms' => $terms, 'hasUnassigned' => $hasUnassigned] = $leadershipPoints;
+    ['rankings' => $rankings, 'leaders' => $leaders, 'ledger' => $ledger, 'departments' => $departments,
+        'academicYears' => $academicYears, 'academicYear' => $academicYear, 'terms' => $terms,
+        'term' => $selectedTerm, 'hasUnassigned' => $hasUnassigned] = $leadershipPoints;
+    $showLeaders = request('ranking') === 'leaders';
     $fullLedger = request('ledger') === 'all';
     $organizationsById = $organizations->keyBy('id');
     $signedPoints = fn ($points) => ($points > 0 ? '+' : '').number_format($points);
@@ -11,16 +14,28 @@
             <img src="/staff-assets/21-5492.svg" alt="">
             <div>
                 <h2 id="slu-rankings-title">Current Rankings</h2>
-                <p>Organization ranking based on recorded point transactions.</p>
+                <p>Rankings for {{ $academicYear ?: 'all academic years' }} based on recorded point transactions.</p>
             </div>
         </div>
         <form class="sfu-filters slu-ranking-filters" method="get" action="/workspace/points" data-sfu-filters>
             @if($fullLedger)<input type="hidden" name="ledger" value="all">@endif
+            <label>Rankings
+                <select name="ranking">
+                    <option value="organizations" @selected(!$showLeaders)>Top Organizations</option>
+                    <option value="leaders" @selected($showLeaders)>Top Leaders</option>
+                </select>
+            </label>
+            <label>Academic Year
+                <select name="academic_year">
+                    <option value="">All academic years</option>
+                    @foreach($academicYears as $year)<option value="{{ $year }}" @selected($academicYear === $year)>{{ $year }}</option>@endforeach
+                </select>
+            </label>
             <label>Academic Term
                 <select name="term">
                     <option value="">All terms</option>
-                    @foreach($terms as $term)<option value="{{ $term }}" @selected(request('term') === $term)>{{ $term }}</option>@endforeach
-                    @if($hasUnassigned)<option value="unassigned" @selected(request('term') === 'unassigned')>Unassigned term</option>@endif
+                    @foreach($terms as $term)<option value="{{ $term }}" @selected($selectedTerm === $term)>{{ $term }}</option>@endforeach
+                    @if($hasUnassigned)<option value="unassigned" @selected($selectedTerm === 'unassigned')>Unassigned term</option>@endif
                 </select>
             </label>
             <label>Department
@@ -33,6 +48,27 @@
         </form>
     </div>
 
+    @if($showLeaders)
+        <div class="sfu-table-wrap slu-queue-table slu-points-table slu-leader-rankings-table" role="region" aria-label="Student leader rankings" tabindex="0">
+            <table>
+                <thead><tr>
+                    <th scope="col">Rank</th><th scope="col">Student Leader</th><th scope="col">Current Organization</th><th scope="col">Total Points</th>
+                </tr></thead>
+                <tbody>
+                    @forelse($leaders as $row)
+                        <tr>
+                            <td><span class="slu-rank-number">{{ $loop->iteration }}</span></td>
+                            <td>{{ $row['student']->name }}</td>
+                            <td>{{ $row['organization']?->name ?? '—' }}</td>
+                            <td><strong>{{ number_format($row['total']) }}</strong></td>
+                        </tr>
+                    @empty
+                        <tr><td colspan="4" class="sfu-empty">No student leaders match these filters.</td></tr>
+                    @endforelse
+                </tbody>
+            </table>
+        </div>
+    @else
     <div class="sfu-table-wrap slu-queue-table slu-points-table slu-rankings-table" role="region" aria-label="Organization rankings" tabindex="0">
         <table>
             <thead><tr>
@@ -70,8 +106,13 @@
             </tbody>
         </table>
     </div>
+    @endif
     <div class="slu-rankings-footer">
-        <small>Change compares rank before and after the latest recorded transaction day in this view.</small>
+        @if($showLeaders)
+            <small>Totals include recorded awards, participation, and adjustments in this view.</small>
+        @else
+            <small>Change compares rank before and after the latest recorded transaction day in this view.</small>
+        @endif
         <button type="button" class="sfu-button sfu-outline" data-dialog="scoring-rules">Scoring Rules</button>
     </div>
 </section>

@@ -16,7 +16,7 @@ use Illuminate\Validation\ValidationException;
 class StaffPortalController extends Controller
 {
  public static function menus(string $role):array {
-  return match($role){
+  $menus=match($role){
    'cvu_head'=>['dashboard'=>'Dashboard','complaints'=>'Complaints & Concerns','lost-found'=>'Lost & Found','readmission'=>'Re-Admission','id-replacement'=>'ID Replacement','community'=>'Community Service','seminars'=>'Seminar','clearance'=>'Clearance','reports'=>'Reports','settings'=>'Settings'],
    'sfu_head'=>['dashboard'=>'Dashboard','applications'=>'Discount Applications','reports'=>'Reports','settings'=>'Settings'],
    'slu_head'=>['dashboard'=>'Dashboard','organizations'=>'Organizations','proposals'=>'Proposals','events'=>'Events & Activities','achievements'=>'Achievements','points'=>'Leaderboards & Points','reports'=>'Reports','content'=>'Portal Content','settings'=>'Settings'],
@@ -24,6 +24,7 @@ class StaffPortalController extends Controller
    'admin'=>['dashboard'=>'Dashboard','inbox'=>'Report for Review','organization-documents'=>'Organization Documents','leadership'=>'Student Leadership','scholarship'=>'Scholarship & Financial','values'=>'Character & Values','history'=>'Review History','settings'=>'Settings'],
    default=>[],
   };
+  return $menus ? $menus+['organization-documents'=>'Organization Documents'] : [];
  }
  private function scope(Request $r){return ServiceRequest::with(['user','reviewer'])->when(!in_array($r->user()->role,['admin','assistant']),fn($q)=>$q->whereIn('kind',config('portal.office.'.$r->user()->role,[])));}
  private function reports(Request $r){return Report::with('user')->when(!in_array($r->user()->role,['admin','assistant']),fn($q)=>$q->where('user_id',$r->user()->id));}
@@ -32,10 +33,9 @@ class StaffPortalController extends Controller
  private function only(Request $r,string $role):void{abort_unless($r->user()->role===$role,403);}
  public function organizationDocuments(Request $request)
  {
-  $this->only($request,'admin');
   $filters=$request->validate(['organization'=>'nullable|integer|min:1','search'=>'nullable|string|max:120']);
   $organizations=Organization::orderBy('name')->get()->keyBy('id');
-  $query=ServiceRequest::with('user.organization')->whereIn('kind',['activity','achievement'])
+  $query=ServiceRequest::organizationSubmissions()->with('user.organization')
    ->whereNotNull('files')->whereNotIn('files',['[]','{}','null']);
 
   if(isset($filters['organization'])){
@@ -48,7 +48,7 @@ class StaffPortalController extends Controller
     ->orWhere('files','like',$term)->orWhereHas('user',fn($users)=>$users->where('name','like',$term)));
   }
   $submissions=$query->latest()->orderByDesc('id')->paginate(15)->appends($filters);
-  $menus=self::menus('admin');
+  $menus=self::menus($request->user()->role);
   $page='organization-documents';
   $title=$menus[$page];
   $description='Browse attachments from organization proposals, completion reports, and achievements.';
@@ -349,7 +349,9 @@ class StaffPortalController extends Controller
   $scoringPublication=null;
   $scoringHistory=collect();
   if($page==='points'){
-   $leadershipPoints=LeadershipPoints::dashboard($organizations,$points,$r->string('term')->toString(),$r->string('department')->toString());
+   $leadershipPoints=LeadershipPoints::dashboard(
+    $organizations,$points,$r->string('term')->toString(),$r->string('department')->toString(),$r->string('academic_year')->toString()
+   );
    $ledger=$leadershipPoints['ledger'];
    $fullLedger=$r->query('ledger')==='all';
    $ledgerPage=max(1,min((int)ceil($ledger->count()/15),$r->integer('ledger_page',1)));

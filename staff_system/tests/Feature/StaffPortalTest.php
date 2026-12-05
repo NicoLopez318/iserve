@@ -37,11 +37,12 @@ class StaffPortalTest extends TestCase {
   $this->assertNotEmpty($awaiting->fresh()->snapshot['admin_review_started_at']);
   $this->assertSame('awaiting_admin',$started->fresh()->status);
  }
- public function test_admin_can_browse_organization_documents_across_all_submission_statuses():void
+ public function test_staff_can_browse_and_preview_organization_documents_across_submission_statuses():void
  {
   Storage::fake('local');
   Storage::put('requests/agenda.pdf',"%PDF-1.4\n");
   Storage::put('completion-reports/after-event.pdf',"%PDF-1.4\n");
+  Storage::put('requests/achievement.png',base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a17kAAAAASUVORK5CYII='));
   $organization=\App\Models\Organization::create(['name'=>'Workshop Society']);
   $other=\App\Models\Organization::create(['name'=>'Another Society']);
   $student=$this->actor('student');
@@ -54,18 +55,59 @@ class StaffPortalTest extends TestCase {
    'post_evaluation'=>['path'=>'requests/evaluation.pdf','name'=>'evaluation.pdf'],
   ],['organization_id'=>(string)$organization->id,'title'=>'Leadership workshop']);
   $report=$create('DOC-REPORT','activity','rejected',['completion_report'=>'completion-reports/after-event.pdf'],['completion_report'=>true]);
-  $create('DOC-ACHIEVEMENT','achievement','approved',['evidence'=>'requests/award.pdf']);
+  $achievement=$create('DOC-ACHIEVEMENT','achievement','approved',['evidence'=>'requests/achievement.png']);
   $create('DOC-EMPTY','activity','pending',[]);
-  $create('DOC-PERSONAL','complaint','pending',['evidence'=>'requests/private.pdf']);
+  $personal=$create('DOC-PERSONAL','complaint','pending',['evidence'=>'requests/agenda.pdf']);
+  $individual=ServiceRequest::create(['user_id'=>$this->actor('student')->id,'ticket'=>'DOC-UNAFFILIATED',
+   'kind'=>'achievement','status'=>'approved','files'=>['evidence'=>'requests/agenda.pdf'],'details'=>[]]);
   $page='/workspace/organization-documents';
-  $this->actingAs($this->actor('assistant'))->get($page)->assertForbidden();
-  $this->actingAs($this->actor('admin'))->get($page)->assertOk()
-   ->assertSee('agenda.pdf')->assertSee('evaluation.pdf')->assertSee('after-event.pdf')->assertSee('award.pdf')
-   ->assertDontSee('DOC-EMPTY')->assertDontSee('DOC-PERSONAL');
+  $pdf=$page.'/'.$proposal->id.'/pre_matrix';
+  $image=$page.'/'.$achievement->id.'/evidence';
+  $this->get($pdf.'/file')->assertRedirect('/login');
+  $this->actingAs($student)->get($page)->assertForbidden();
+  $this->get($pdf)->assertForbidden();
+  foreach(['admin','assistant','sfu_head','slu_head','cvu_head'] as $role){
+   $this->actingAs($this->actor($role))->get($page)->assertOk()
+    ->assertSeeText('Organization Documents')->assertSee('agenda.pdf')->assertSee('evaluation.pdf')->assertSee('after-event.pdf')
+    ->assertSee('achievement.png')->assertSee($pdf)->assertDontSee('DOC-EMPTY')->assertDontSee('DOC-PERSONAL')
+    ->assertDontSee('DOC-UNAFFILIATED');
+   $this->get($pdf.'?search=agenda')->assertOk()->assertSeeHtml('<iframe class="organization-document-frame"')
+    ->assertSee($page.'?search=agenda');
+   $response=$this->get($pdf.'/file')->assertOk()->assertHeader('Content-Type','application/pdf');
+   $this->assertStringStartsWith('inline',$response->headers->get('Content-Disposition'));
+   $this->get($image)->assertOk()->assertSeeHtml('<img class="organization-document-image"');
+   $this->get($image.'/file')->assertOk()->assertHeader('Content-Type','image/png');
+   $this->get($page.'/'.$personal->id.'/evidence/file')->assertNotFound();
+   $this->get($page.'/'.$individual->id.'/evidence')->assertNotFound();
+  }
   $this->get($page.'?organization='.$organization->id)->assertOk()->assertSee('agenda.pdf')->assertDontSee('after-event.pdf');
-  $this->get($page.'?search=award.pdf')->assertOk()->assertSee('DOC-ACHIEVEMENT')->assertDontSee('DOC-PROPOSAL');
+  $this->get($page.'?search=achievement.png')->assertOk()->assertSee('DOC-ACHIEVEMENT')->assertDontSee('DOC-PROPOSAL');
+  $this->get($pdf.'/file?download=1')->assertDownload('agenda.pdf');
+  $this->get('/workspace/request/'.$proposal->id)->assertForbidden();
+  $this->actingAs($this->actor('admin'));
   $this->get('/requests/'.$proposal->id.'/files/pre_matrix/view')->assertOk()->assertHeader('Content-Type','application/pdf');
   $this->get('/requests/'.$report->id.'/files/completion_report/view')->assertOk()->assertHeader('Content-Type','application/pdf');
+ }
+
+ public function test_staff_can_preview_docx_text_and_download_the_original():void
+ {
+  Storage::fake('local');
+  Storage::makeDirectory('completion-reports');
+  $zipPath=Storage::path('completion-reports/test-document.zip');
+  $archive=new \PharData($zipPath);
+  $archive['word/document.xml']='<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'
+   .'<w:p><w:r><w:t>Workshop attendance &lt;confirmed&gt;</w:t></w:r></w:p></w:body></w:document>';
+  unset($archive);
+  $organization=\App\Models\Organization::create(['name'=>'Document Test Society']);
+  $student=$this->actor('student');
+  $student->update(['organization_id'=>$organization->id]);
+  $report=ServiceRequest::create(['user_id'=>$student->id,'ticket'=>'DOCX-REPORT','kind'=>'activity','status'=>'pending',
+   'files'=>['completion_report'=>['path'=>'completion-reports/test-document.zip','name'=>'completion.docx']],
+   'details'=>['completion_report'=>true]]);
+  $preview='/workspace/organization-documents/'.$report->id.'/completion_report';
+  $this->actingAs($this->actor('sfu_head'))->get($preview)->assertOk()
+   ->assertSeeText('Text preview.')->assertSeeHtml('Workshop attendance &lt;confirmed&gt;');
+  $this->get($preview.'/file?download=1')->assertDownload('completion.docx');
  }
  public function test_admin_view_links_open_one_record_and_keep_the_list_filters():void {
   $admin=$this->actor('admin');
@@ -189,11 +231,12 @@ class StaffPortalTest extends TestCase {
   }
  }
 
- public function test_membership_images_can_be_reviewed_inline_by_authorized_staff():void {
+ public function test_membership_files_can_be_reviewed_inline_by_authorized_staff():void {
   Storage::fake('local');
   $image=base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a17kAAAAASUVORK5CYII=');
   Storage::put('requests/student-card.png',$image);
   Storage::put('requests/endorsement.pdf',"%PDF-1.4\n");
+  Storage::put('requests/supporting.pdf',"%PDF-1.4\n");
   Storage::put('requests/mislabeled.png',"%PDF-1.4\n");
   $student=$this->actor('student');
   $application=ServiceRequest::create([
@@ -201,14 +244,19 @@ class StaffPortalTest extends TestCase {
    'files'=>[
     'student_card'=>'requests/student-card.png',
     'endorsement'=>['path'=>'requests/endorsement.pdf','name'=>'endorsement.pdf'],
+    'supporting'=>'requests/supporting.pdf',
     'mislabeled'=>['path'=>'requests/mislabeled.png','name'=>'mislabeled.png'],
    ],
   ]);
   $files='/requests/'.$application->id.'/files/';
   $preview=$files.'student_card/preview';
+  $pdf=$files.'endorsement/view';
   $this->get($preview)->assertRedirect('/login');
+  $this->get($pdf)->assertRedirect('/login');
   $this->actingAs($student)->get($preview)->assertForbidden();
+  $this->get($pdf)->assertForbidden();
   $this->actingAs($this->actor('sfu_head'))->get($preview)->assertForbidden();
+  $this->get($pdf)->assertForbidden();
 
   $this->actingAs($this->actor('admin'))->get('/workspace/leadership?review='.$application->id)
    ->assertOk()->assertSee('Preview student-card.png')->assertSee($preview)
@@ -228,9 +276,15 @@ class StaffPortalTest extends TestCase {
    ->assertSeeTextInOrder(['Student Information','Enrollment Status','Application Details','Requirement Checklist',
     'Endorsement Letter','Certificate of Candidacy','Scanned Copy of ID','Copy of Enrollment Form','Reviewer Remarks'])
    ->assertSeeHtml('alt="Attached"')->assertSeeHtml('alt="Missing"')
-   ->assertSee($files.'endorsement/view')
+   ->assertSee('Preview endorsement.pdf')->assertSee('Preview supporting.pdf')
+   ->assertSeeHtml('<iframe src="'.url($pdf).'" title="Preview endorsement.pdf"')
+   ->assertSeeHtml('<iframe src="'.url($files.'supporting/view').'" title="Preview supporting.pdf"')
    ->assertDontSee('class="drawer review-drawer"',false);
   $this->get($preview)->assertOk();
+  $response=$this->get($pdf)->assertOk()->assertHeader('Content-Type','application/pdf')
+   ->assertHeader('X-Content-Type-Options','nosniff');
+  $this->assertStringStartsWith('inline',$response->headers->get('Content-Disposition'));
+  $this->assertSame("%PDF-1.4\n",$response->streamedContent());
  }
 
  public function test_membership_dialog_decisions_keep_the_unit_approval_workflow():void {
@@ -562,7 +616,7 @@ class StaffPortalTest extends TestCase {
   $this->assertAuthenticatedAs($head);
   $this->get('/staff')->assertRedirect('/workspace');
   $this->get('/workspace')->assertOk()->assertSee('data-role="cvu_head"',false);
-  $this->get('/workspace/organization-documents')->assertForbidden();
+  $this->get('/workspace/organization-documents')->assertOk()->assertSeeText('Organization Documents');
   $this->post('/logout')->assertRedirect('/login');
 
   $sfu=$this->actor('sfu_head');

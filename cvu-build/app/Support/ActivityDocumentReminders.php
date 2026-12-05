@@ -2,7 +2,7 @@
 
 namespace App\Support;
 
-use App\Models\{Event, User};
+use App\Models\{Event, ServiceRequest, User};
 use Illuminate\Support\Facades\DB;
 
 final class ActivityDocumentReminders
@@ -41,8 +41,10 @@ final class ActivityDocumentReminders
             if ($proposal->status !== 'approved') {
                 $missing = self::missingDocuments('pre_', $files);
                 if ($offCampus && $missing) {
-                    $reminders[] = self::entry('Pre-activity documents', $title, '/requests/'.$proposal->id,
-                        $proposal->status === 'needs_revision' ? 'Revise proposal' : 'View proposal status', $missing);
+                    $editable = $proposal->canEditActivityProposal($student);
+                    $url = $editable ? route('activity.proposal.edit', $proposal).'#requirements' : '/requests/'.$proposal->id;
+                    $reminders[] = self::entry('Pre-activity documents', $title, $url,
+                        $editable ? 'Upload requirements' : 'View proposal status', $missing);
                 }
                 continue;
             }
@@ -63,7 +65,18 @@ final class ActivityDocumentReminders
         return $reminders;
     }
 
-    private static function isOffCampus(array $details, array $files): bool
+    public static function preActivityDocuments(): array
+    {
+        return array_filter(config('portal.documents.activity'), fn ($key) => str_starts_with($key, 'pre_'), ARRAY_FILTER_USE_KEY);
+    }
+
+    public static function missingPreActivity(ServiceRequest $proposal): array
+    {
+        $files = $proposal->files ?? [];
+        return self::isOffCampus($proposal->details ?? [], $files) ? self::missingDocuments('pre_', $files) : [];
+    }
+
+    public static function isOffCampus(array $details, array $files): bool
     {
         if (array_key_exists('off_campus', $details)) {
             return (bool) $details['off_campus'];
@@ -74,7 +87,8 @@ final class ActivityDocumentReminders
 
     private static function missingDocuments(string $prefix, array $files): array
     {
-        return array_filter(array_diff_key(config('portal.documents.activity'), array_filter($files)),
+        $uploaded = array_filter($files, fn ($file) => filled(is_array($file) ? ($file['path'] ?? null) : $file));
+        return array_filter(array_diff_key(config('portal.documents.activity'), $uploaded),
             fn ($key) => str_starts_with($key, $prefix), ARRAY_FILTER_USE_KEY);
     }
 

@@ -39,6 +39,68 @@ class WorkflowTest extends TestCase {
   $report->update(['status'=>'needs_revision']);
   $this->get($page)->assertOk()->assertSee('Post-activity report needs revision')->assertSee('/requests/'.$report->id);
  }
+ public function test_student_can_edit_pending_proposal_and_upload_missing_requirements_incrementally():void
+ {
+  Storage::fake('local');Mail::fake();
+  $organization=Organization::create(['name'=>'Proposal Test Organization']);
+  $owner=$this->user(extra:['organization_id'=>$organization->id]);
+  $member=$this->user(extra:['organization_id'=>$organization->id]);
+  $head=$this->user('slu_head');
+  $details=['title'=>'Field Workshop','description'=>'A workshop for student leaders at a partner venue.',
+   'venue'=>'Community Hall','starts_at'=>now()->addDays(2)->format('Y-m-d\TH:i'),'ends_at'=>now()->addDays(2)->addHours(2)->format('Y-m-d\TH:i'),
+   'capacity'=>25,'points'=>50,'off_campus'=>true];
+  $proposal=$this->request($owner,'activity',$details+['organization_id'=>$organization->id]);
+  Storage::put('requests/intent.pdf',"%PDF-1.4\n");
+  $proposal->update(['files'=>['pre_intent'=>['path'=>'requests/intent.pdf','name'=>'intent.pdf']]]);
+  $edit='/requests/'.$proposal->id.'/proposal/edit';
+  $update='/requests/'.$proposal->id.'/proposal';
+  $list='/portal/leadership/propose';
+
+  $this->actingAs($owner)->get($list)->assertOk()->assertSeeText('Edit / Upload Requirements')
+   ->assertSeeText('6 requirements missing')->assertSee($edit.'#requirements');
+  $this->get('/portal/leadership/notifications')->assertOk()->assertSee($edit.'#requirements')->assertSeeText('Program Matrix');
+  $editor=$this->get($edit)->assertOk()->assertSeeText('Save Requirements')->assertSeeText('Save Proposal Details')->assertSeeText('intent.pdf');
+  $this->assertSame(7,substr_count($editor->getContent(),'class="required-mark" aria-hidden="true"'));
+  $this->actingAs($member)->get($edit)->assertForbidden();
+  $this->patch($update,['section'=>'details','details'=>$details])->assertForbidden();
+
+  $this->actingAs($owner)->from($edit)->patch($update,['section'=>'requirements'])->assertRedirect($edit)->assertSessionHasErrors('documents');
+  $this->patch($update,['section'=>'requirements','documents'=>['unexpected'=>$this->image()]])
+   ->assertRedirect($edit)->assertSessionHasErrors('documents');
+  $this->post($update,['_method'=>'PATCH','section'=>'requirements','documents'=>['pre_matrix'=>$this->image()]])
+   ->assertRedirect($edit.'#requirements')->assertSessionHasNoErrors();
+  $proposal->refresh();
+  Storage::assertExists([$proposal->files['pre_matrix']['path'],'requests/intent.pdf']);
+  $this->get($list)->assertOk()->assertSeeText('5 requirements missing')->assertDontSeeText('Program Matrix');
+  $this->assertSame('pending',$proposal->status);
+  $this->assertTrue($head->notifications()->get()->contains(fn($notice)=>str_contains($notice->data['title'],'Activity proposal updated')));
+
+  $this->post($update,['_method'=>'PATCH','section'=>'details','details'=>array_replace($details,['title'=>'Updated Workshop'])])
+   ->assertRedirect($edit.'#details')->assertSessionHasNoErrors();
+  $this->assertSame('Updated Workshop',$proposal->fresh()->details['title']);
+  $this->assertSame($organization->id,$proposal->fresh()->details['organization_id']);
+
+  $remaining=[];
+  foreach(['pre_evaluation','pre_resolution','pre_budget','pre_consent','pre_cmo'] as $key){
+   $remaining[$key]=$this->image();
+  }
+  $this->post($update,['_method'=>'PATCH','section'=>'requirements','documents'=>$remaining])
+   ->assertRedirect($edit.'#requirements')->assertSessionHasNoErrors();
+  $this->get($list)->assertOk()->assertDontSeeText('Activity Document Reminders');
+  $this->get('/portal/leadership/notifications')->assertOk()->assertDontSeeText('Activity Document Reminders');
+
+  $proposal->refresh()->update(['status'=>'needs_revision','review_note'=>'Update the endorsement letter.']);
+  $this->patch($update,['section'=>'requirements','documents'=>['pre_intent'=>$this->image()]])
+   ->assertRedirect($edit.'#requirements')->assertSessionHasNoErrors();
+  Storage::assertMissing('requests/intent.pdf');
+  $this->assertSame('needs_revision',$proposal->fresh()->status);
+  $this->get($edit)->assertOk()->assertSeeText('Update the endorsement letter.');
+
+  $proposal->refresh()->update(['status'=>'approved']);
+  $this->get($edit)->assertForbidden();
+  $this->patch($update,['section'=>'details','details'=>$details])->assertForbidden();
+ }
+
  public function test_completed_events_automatically_appear_in_the_event_archive():void
  {
   $organization=Organization::create(['name'=>'Event Archive Organization']);
@@ -149,7 +211,9 @@ class WorkflowTest extends TestCase {
   $this->post('/proposal-draft',['details'=>['capacity'=>1001]])->assertSessionHasErrors('details.capacity');
   $this->post('/proposal-draft',['details'=>['title'=>'Saved activity'],'documents'=>['pre_intent'=>$this->image()]])->assertRedirect('/apply/activity');
   $this->assertDatabaseCount('service_requests',0);$this->assertDatabaseHas('proposal_drafts',['user_id'=>$u->id]);
-  $this->get('/apply/activity')->assertOk()->assertSee('Saved activity')->assertSee('photo.png');
+  $form=$this->get('/apply/activity')->assertOk()->assertSee('Saved activity')->assertSee('photo.png')
+   ->assertSeeText('Fields marked with an asterisk (*) are required to submit the proposal.');
+  $this->assertSame(8,substr_count($form->getContent(),'class="required-mark" aria-hidden="true"'));
   $other=$this->user('student',['organization_id'=>$org->id]);$this->actingAs($other)->get('/apply/activity')->assertDontSee('Saved activity')->assertDontSee('photo.png');
   $this->actingAs($u)->post('/apply/activity',['declaration'=>1,'details'=>['title'=>'Incomplete']])->assertSessionHasErrors();
   $this->assertDatabaseCount('proposal_drafts',1);
@@ -289,6 +353,70 @@ class WorkflowTest extends TestCase {
   Storage::fake('local');$u->update(['email_verified_at'=>now()]);$this->actingAs($u)->post('/apply/scholarship',['details'=>['student_type'=>'Undergraduate','semester'=>'1st Semester','academic_year'=>'2026-2027','reason'=>'Apply for scholarship support','discount_rate'=>100],'documents'=>['application'=>UploadedFile::fake()->create('app.pdf',2,'application/pdf'),'photo'=>$this->image(),'registration'=>UploadedFile::fake()->create('reg.pdf',2,'application/pdf')],'declaration'=>1])->assertRedirect();
   $this->assertArrayNotHasKey('discount_rate',ServiceRequest::first()->details);
  }
+ public function test_scholarship_requires_all_uploads_and_an_actual_id_picture():void
+ {
+  Storage::fake('local');
+  $student=$this->user();
+  $page='/apply/scholarship';
+  $pdf=fn($name)=>UploadedFile::fake()->createWithContent($name,"%PDF-1.4\n");
+  $form=$this->actingAs($student)->get($page)->assertOk()->assertSeeText('Uploads marked with an asterisk');
+  $this->assertSame(3,substr_count($form->getContent(),'class="scholar-required-mark" aria-hidden="true"'));
+  $this->actingAs($student)->from($page)->post($page,['documents'=>['photo'=>$this->image()]])
+   ->assertRedirect($page)->assertSessionHasErrors(['documents.application','documents.registration']);
+  $this->post($page,['documents'=>['application'=>$pdf('form.pdf'),'registration'=>$pdf('registration.pdf')]])
+   ->assertRedirect($page)->assertSessionHasErrors('documents.photo');
+  $sourcePdf=$pdf('document.pdf');
+  $renamedPdf=new UploadedFile($sourcePdf->getPathname(),'fake.png','image/png',UPLOAD_ERR_OK,true);
+  $this->post($page,['documents'=>['application'=>$pdf('form.pdf'),'registration'=>$pdf('registration.pdf'),'photo'=>$renamedPdf]])
+   ->assertRedirect($page)->assertSessionHasErrors('documents.photo.0');
+  $this->assertSame([],Storage::allFiles('requests'));
+  $this->assertDatabaseCount('service_requests',0);
+  $this->post($page,['documents'=>['application'=>$pdf('form.pdf'),'registration'=>$pdf('registration.pdf'),'photo'=>$this->image()]])
+   ->assertRedirect()->assertSessionHasNoErrors();
+  $this->assertCount(3,$student->requests()->sole()->files);
+ }
+
+ public function test_scholarship_accepts_multiple_files_per_requirement():void
+ {
+  Storage::fake('local');
+  $student=$this->user();
+  $page='/apply/scholarship';
+  $form=$this->actingAs($student)->get($page)->assertOk();
+  $this->assertSame(3,substr_count($form->getContent(),'multiple required'));
+  $pdf=fn($name)=>UploadedFile::fake()->createWithContent($name,"%PDF-1.4\n");
+  $documents=[
+   'application'=>[$pdf('application-1.pdf'),$pdf('application-2.pdf')],
+   'photo'=>[$this->image(),$this->image()],
+   'registration'=>[$pdf('front.pdf'),$pdf('back.pdf')],
+  ];
+  foreach(array_keys($documents) as $key)$form->assertSeeHtml('name="documents['.$key.'][]"');
+  $this->from($page)->post($page,['documents'=>array_replace($documents,['photo'=>[$this->image(),$pdf('not-a-photo.pdf')]])])
+   ->assertRedirect($page)->assertSessionHasErrors('documents.photo.1');
+  $this->post($page,['documents'=>array_replace($documents,['registration'=>array_fill(0,6,$pdf('registration.pdf'))])])
+   ->assertRedirect($page)->assertSessionHasErrors('documents.registration');
+  $large=array_map(fn($i)=>UploadedFile::fake()->create("large-$i.pdf",5120,'application/pdf'),range(1,5));
+  $this->post($page,['documents'=>array_replace($documents,['application'=>$large,'registration'=>$large])])
+   ->assertRedirect($page)->assertSessionHasErrors('documents');
+  $this->assertSame([],Storage::allFiles('requests'));
+  $this->assertDatabaseCount('service_requests',0);
+
+  $this->post($page,['documents'=>$documents])->assertRedirect()->assertSessionHasNoErrors();
+  $application=$student->requests()->sole();
+  $this->assertSame(['application','application-2','photo','photo-2','registration','registration-2'],array_keys($application->files));
+  $this->assertSame('back.pdf',$application->files['registration-2']['name']);
+  Storage::assertExists(array_column($application->files,'path'));
+  $this->get('/requests/'.$application->id.'/files/registration-2')->assertDownload('back.pdf');
+
+  $application->update(['status'=>'needs_revision']);
+  $revision='/requests/'.$application->id;
+  $this->from($revision)->post($revision.'/revise',['revision'=>'Replacing one attachment.','documents'=>['photo-2'=>$pdf('not-a-photo.pdf')]])
+   ->assertRedirect($revision)->assertSessionHasErrors('documents.photo-2');
+  $this->post($revision.'/revise',['revision'=>'Replacing one attachment.','documents'=>['registration-2'=>$pdf('updated-back.pdf')]])
+   ->assertRedirect()->assertSessionHasNoErrors();
+  $this->assertSame('updated-back.pdf',$application->fresh()->files['registration-2']['name']);
+  Storage::assertExists($application->files['registration']['path']);
+ }
+
  public function test_scholarship_eligibility_is_displayed_before_information_and_document_submission():void
  {
   $this->actingAs($this->user());

@@ -1,11 +1,15 @@
 <?php
 namespace App\Http\Controllers;
 use App\Models\{User,ServiceRequest};
-use Illuminate\Http\Request;
-use Illuminate\Support\Facades\{DB,Storage};
+use Illuminate\Http\{Request,UploadedFile};
+use Illuminate\Support\Facades\{DB,Storage,Validator};
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 class ScholarOnboardingController extends Controller {
+ private const MAX_FILES_PER_REQUIREMENT = 5;
+ private const MAX_TOTAL_MB = 35;
+
  private function student(Request $request):User{
   $user=$request->user();abort_unless(!$user->isStaff()&&$user->account_type==='student',403);return $user;
  }
@@ -32,19 +36,60 @@ class ScholarOnboardingController extends Controller {
  public function documents(Request $request){
   $user=$this->student($request);if($pending=$this->openApplication($user))return redirect($this->applicationUrl($pending));
   if(!$user->profile_complete||!$user->student_id||!$user->course||!$user->year_level)return redirect('/scholar/information');
-  return view('transactions.scholar-documents');
+  return view('transactions.scholar-documents',['maxFiles'=>self::MAX_FILES_PER_REQUIREMENT,'maxTotalMb'=>self::MAX_TOTAL_MB]);
  }
  public function store(Request $request){
   $user=$this->student($request);
   abort_unless($user->profile_complete&&$user->student_id&&$user->course&&$user->year_level,422,'Complete your Scholar Information first.');
-  $request->validate([
-   'documents.application'=>'required|file|mimes:pdf,jpg,jpeg,png|max:5120',
-   'documents.photo'=>'required|image|mimes:jpg,jpeg,png|max:5120',
-   'documents.registration'=>'required|file|mimes:pdf,jpg,jpeg,png|max:5120',
+  $documents=$request->all('documents');
+  $requirements=['application','photo','registration'];
+  foreach($requirements as $key){
+   if(($documents['documents'][$key]??null) instanceof UploadedFile){
+    $documents['documents'][$key]=[$documents['documents'][$key]];
+   }
+  }
+  $listRules=['required','array','list','min:1','max:'.self::MAX_FILES_PER_REQUIREMENT];
+  $validator=Validator::make($documents,[
+   'documents'=>'array:application,photo,registration',
+   'documents.application'=>$listRules,
+   'documents.photo'=>$listRules,
+   'documents.registration'=>$listRules,
+   'documents.application.*'=>'required|file|mimes:pdf,jpg,jpeg,png|max:5120',
+   'documents.photo.*'=>'required|image|mimes:jpg,jpeg,png|max:5120',
+   'documents.registration.*'=>'required|file|mimes:pdf,jpg,jpeg,png|max:5120',
+  ],[
+   'documents.*.required'=>'Upload the :attribute before submitting.',
+   'documents.*.max'=>'Select up to :max files for the :attribute.',
+   'documents.*.*.max'=>'Each :attribute file must be 5 MB or smaller.',
+   'documents.photo.*.image'=>'Every 1×1 ID photo must be a JPG or PNG image.',
+   'documents.photo.*.mimes'=>'Every 1×1 ID photo must be a JPG or PNG image.',
+  ],[
+   'documents.application'=>'tuition fee discount application form',
+   'documents.application.*'=>'tuition fee discount application form',
+   'documents.photo'=>'1×1 ID photo',
+   'documents.photo.*'=>'1×1 ID photo',
+   'documents.registration'=>'registration form',
+   'documents.registration.*'=>'registration form',
   ]);
+  $validator->after(function($validator) use($documents){
+   if($validator->errors()->isNotEmpty())return;
+   $bytes=collect($documents['documents'])->flatten(1)->sum(fn(UploadedFile $file)=>$file->getSize());
+   if($bytes>self::MAX_TOTAL_MB*1024*1024){
+    $validator->errors()->add('documents','The combined uploads must be '.self::MAX_TOTAL_MB.' MB or smaller.');
+   }
+  });
+  $validated=$validator->validate()['documents'];
   $files=[];
   try{
-   foreach(['application','photo','registration'] as $key){$file=$request->file('documents.'.$key);$files[$key]=['path'=>$file->store('requests'),'name'=>$file->getClientOriginalName()];}
+   foreach($requirements as $key){
+    foreach($validated[$key] as $index=>$file){
+     $path=$file->store('requests');
+     if(!$path)throw ValidationException::withMessages(['documents.'.$key=>'The upload could not be saved. Please choose the files again.']);
+     // Keep the original requirement key so existing review and download links still work.
+     $attachmentKey=$index===0?$key:$key.'-'.($index+1);
+     $files[$attachmentKey]=['path'=>$path,'name'=>$file->getClientOriginalName(),'size'=>$file->getSize()];
+    }
+   }
    $application=DB::transaction(function()use($user,$files){
     $owner=User::lockForUpdate()->findOrFail($user->id);
     abort_if($this->openApplication($owner),422,'Your scholarship application is already awaiting review.');

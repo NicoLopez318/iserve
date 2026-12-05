@@ -92,5 +92,9 @@ a.notification-entry-content:focus-visible { outline: 2px solid currentColor; ou
 }
 dialog[data-auto-open][open]:not(:modal){position:fixed;inset:0;z-index:10}
 [data-role="admin"] .table-action-cell{text-align:center}
+.organization-document-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.organization-document-frame { width: 100%; height: 72vh; border: 1px solid #ccc; border-radius: 8px; background: #fff; }
+.organization-document-image { display: block; max-width: 100%; max-height: 72vh; margin: 0 auto; object-fit: contain; }
+.organization-document-text { min-height: 180px; padding: 18px; border: 1px solid #ccc; border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; line-height: 1.6; }
 .attendance-photo{display:block;width:fit-content;margin-top:6px}
 .attendance-photo img{display:block;object-fit:contain;border-radius:6px}

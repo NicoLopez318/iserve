@@ -41,8 +41,13 @@ class LeadershipOnboardingController extends Controller
         $validated = $request->validate($rules, ['documents.*.required' => 'Upload the :attribute.'], $documentAttributes);
         $files = [];
         try {
-            foreach ($request->file('documents', []) as $key => $file) {
-                if (isset($rules['documents.'.$key])) $files[$key] = ['path' => $file->store('requests'), 'name' => $file->getClientOriginalName()];
+            foreach ($documentAttributes as $field => $label) {
+                $file = $request->file($field);
+                $path = $file->store('requests');
+                if (!$path) {
+                    throw \Illuminate\Validation\ValidationException::withMessages([$field => 'The '.$label.' could not be saved. Please choose the file again.']);
+                }
+                $files[str_replace('documents.', '', $field)] = ['path' => $path, 'name' => $file->getClientOriginalName()];
             }
             $application = DB::transaction(function () use ($user, $validated, $files) {
                 $owner = User::lockForUpdate()->findOrFail($user->id);

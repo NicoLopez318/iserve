@@ -10,3 +10,11 @@
 .achievement-medal{position:relative;overflow:hidden;display:block;width:53.701px;height:57.46px;flex-shrink:0}.achievement-medal img{position:absolute;height:1274.41%;left:-289.95%;top:-1044.77%;width:2046.8%;max-width:none}
 
 .badge.unit_approved{background:#203a58;color:#a0d4ff}.badge.awaiting_admin{background:#473718;color:#ffd87d}
+
+.required-mark { color: #a61224; font-weight: 700; }
+.blue .required-mark, .cvu .required-mark, .portal-values .required-mark { color: #ffd297; }
+.required-mark[hidden] { display: none; }
+.required-field-note { margin: 0 0 12px; font-size: .875rem; }
+#my-proposals .record-row { flex-wrap: wrap; row-gap: 8px; }
+.proposal-editor form + form { margin-top: 24px; }
+.proposal-editor .upload-row { margin-block: 8px; overflow-wrap: anywhere; }

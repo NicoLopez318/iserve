@@ -24,13 +24,30 @@
 @if($q->user_id===auth()->id()&&$q->kind==='activity'&&$q->status==='approved'&&empty($q->details['completion_report']))
 <a class="btn secondary" href="{{ route('activity.completion', $q) }}">After-event report</a>
 @endif
-@if($q->user_id===auth()->id()&&$q->status==='needs_revision')<form method="post" action="/requests/{{ $q->id }}/revise" enctype="multipart/form-data">@csrf<label>Response to the reviewer<textarea name="revision" rows="4" required minlength="10"></textarea></label>
+@if($q->canEditActivityProposal(auth()->user()))
+    <a class="btn secondary" href="{{ route('activity.proposal.edit', $q) }}">Edit / Upload Requirements</a>
+@endif
+@if($q->user_id===auth()->id()&&$q->status==='needs_revision')<form method="post" action="/requests/{{ $q->id }}/revise" enctype="multipart/form-data">@csrf
+@php($isCvuTransaction = $q->office() === 'cvu_head')
+@if($isCvuTransaction) <x-required-note /> @endif
+<label><span>Response to the reviewer @if($isCvuTransaction) <x-required-mark /> @endif</span><textarea name="revision" rows="4" required minlength="10"></textarea></label>
 @php($addAffidavit = false)
 @if($q->kind==='id-replacement')
     @include('transactions.id-replacement-payment', ['paymentDetails'=>$q->details])
     @php($addAffidavit = in_array($q->details['replacement_reason'] ?? null, config('portal.id_replacement_affidavit_reasons'), true) && empty($q->files['evidence']))
 @endif
-@foreach(!empty($q->details['completion_report']) ? ['completion_report'=>'After-event report'] : array_merge(config('portal.documents.'.$q->kind,[]),collect($q->files??[])->map(fn($file,$key)=>ucwords(str_replace('_',' ',$key)))->all()) as $key=>$label)<label>{{ $addAffidavit && $key==='evidence' ? 'Affidavit of loss' : 'Replace '.$label.' (optional)' }}<input type="file" name="documents[{{ $key }}]" @required($addAffidavit && $key==='evidence') accept="{{ $key==='completion_report' ? '.pdf,.docx,.jpg,.jpeg,.png' : '.pdf,.jpg,.jpeg,.png' }}"></label>@endforeach<button class="btn orange full">Resubmit for Review</button></form>@endif
+@php($photoKey = config('portal.photo_documents.'.$q->kind))
+@php($needsPhoto = $q->needsRequiredPhoto())
+@foreach(!empty($q->details['completion_report']) ? ['completion_report'=>'After-event report'] : array_merge(config('portal.documents.'.$q->kind,[]),collect($q->files??[])->map(fn($file,$key)=>ucwords(str_replace('_',' ',$key)))->all()) as $key=>$label)
+    @php($required = ($needsPhoto && $key === $photoKey) || ($addAffidavit && $key === 'evidence'))
+    @php($isPhoto = $key === $photoKey || ($q->kind === 'scholarship' && preg_match('/^photo-\d+$/D', $key)))
+    @php($accept = $isPhoto ? '.jpg,.jpeg,.png' : ($key === 'completion_report' ? '.pdf,.docx,.jpg,.jpeg,.png' : '.pdf,.jpg,.jpeg,.png'))
+    <label><span>{{ $required ? $label : 'Replace '.$label.' (optional)' }} @if($isCvuTransaction && $required) <x-required-mark /> @endif</span>
+        <input type="file" name="documents[{{ $key }}]" accept="{{ $accept }}" data-upload-label="{{ $label }}"
+               data-max-mb="{{ $q->kind === 'activity' ? 10 : 5 }}" @required($required)>
+    </label>
+@endforeach
+<button class="btn orange full">Resubmit for Review</button></form>@endif
 @php($reviewActions=$q->reviewActions(auth()->user()))
 @if($reviewActions)
 <fieldset><legend>Review Request</legend><form method="post" action="/staff/requests/{{ $q->id }}">@csrf<label>Decision<select name="status">

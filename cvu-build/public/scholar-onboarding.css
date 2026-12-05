@@ -17,3 +17,4 @@
 .scholar-eligibility a { color: #fff; text-decoration: underline; }
 .scholar-eligibility a:focus-visible { outline: 2px solid #ffd297; outline-offset: 3px; }
 .scholar-document-note { margin: 0 0 16px; font-size: 13px; line-height: 1.5; }
+.scholar-required-mark { color: #ffd297; font-weight: 700; }

@@ -32,6 +32,7 @@
                     @csrf
                     <input type="hidden" name="assignment_id" value="{{ $assignment->id }}">
                     <input type="hidden" name="action" value="{{ $action }}">
+                    <p>Evidence photo <x-required-mark /></p>
                     <label class="camera-input">
                         <img src="{{ asset('design-assets/17121.svg') }}" alt="">
                         <span class="sr-only">Take or choose an evidence photo</span>

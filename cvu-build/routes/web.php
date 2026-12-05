@@ -50,6 +50,9 @@ Route::middleware('auth')->group(function(){
  Route::post('/proposal-draft',[RequestController::class,'draft'])->middleware(['verified','throttle:10,1']);
  Route::post('/apply/{kind}',[RequestController::class,'store'])->middleware(['verified','throttle:10,1']);
  Route::get('/requests/{serviceRequest}',[RequestController::class,'show']);
+ Route::get('/requests/{serviceRequest}/proposal/edit',[App\Http\Controllers\ActivityProposalController::class,'edit'])->name('activity.proposal.edit');
+ Route::patch('/requests/{serviceRequest}/proposal',[App\Http\Controllers\ActivityProposalController::class,'update'])
+  ->middleware(['verified','throttle:10,1'])->name('activity.proposal.update');
  Route::get('/requests/{serviceRequest}/completion',[App\Http\Controllers\EventCompletionController::class,'create'])->name('activity.completion');
  Route::post('/requests/{serviceRequest}/completion',[App\Http\Controllers\EventCompletionController::class,'store'])->middleware(['verified','throttle:10,1'])->name('activity.completion.store');
  Route::get('/requests/{serviceRequest}/slip',function(Request $r,App\Models\ServiceRequest $serviceRequest){

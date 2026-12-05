@@ -1,11 +1,24 @@
 <?php
 namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Storage;
 class ServiceRequest extends Model {
  protected $guarded=['id'];
  protected function casts():array{return ['details'=>'array','files'=>'array','reviewed_at'=>'datetime'];}
  public function user(){return $this->belongsTo(User::class);}
  public function reviewer(){return $this->belongsTo(User::class,'reviewed_by');}
+ public function canEditActivityProposal(User $student):bool {
+  return $student->account_type==='student'&&!$student->isStaff()&&$student->organization_id
+   &&$this->user_id===$student->id&&$this->kind==='activity'&&empty($this->details['completion_report'])
+   &&in_array($this->status,['pending','needs_revision'],true);
+ }
+ public function needsRequiredPhoto():bool {
+  $key=config('portal.photo_documents.'.$this->kind);
+  if(!$key||in_array($this->kind.'.'.$key,config('portal.optional_documents'),true))return false;
+  $file=$this->files[$key]??null;
+  $path=is_array($file)?($file['path']??null):$file;
+  return blank($path)||!Storage::exists($path)||!in_array(Storage::mimeType($path),['image/jpeg','image/png'],true);
+ }
  public static function kinds():array{return ['scholarship'=>'Scholarship Application','leadership'=>'Leadership Application','complaint'=>'Complaints','lost'=>'Lost Item','found'=>'Found Item','readmission'=>'Readmission','id-replacement'=>'ID Replacement','clearance'=>'Clearance Appointment','seminar'=>'Seminars','activity'=>'Organization Activity Proposal','achievement'=>'Submit Achievement'];}
  public function office():string{return in_array($this->kind,['scholarship'])?'sfu_head':(in_array($this->kind,['leadership','activity','achievement'])?'slu_head':'cvu_head');}
  public function reviewActions(User $actor):array{
