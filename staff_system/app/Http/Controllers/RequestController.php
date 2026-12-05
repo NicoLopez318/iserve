@@ -7,7 +7,7 @@ use Illuminate\Support\Facades\{DB,Storage};
 use Illuminate\Support\Str;
 class RequestController extends Controller {
  public function form(Request $r,string $kind){
-  $this->requireCondition(array_key_exists($kind,ServiceRequest::kinds()),404);
+  $this->requireCondition(array_key_exists($kind,ServiceRequest::kinds())&&!in_array($kind,['organization-deletion'],true),404);
   if(!$r->user()->profile_complete)return redirect('/profile/setup');
   if(in_array($kind,['scholarship','leadership','activity','achievement','seminar','clearance']))$this->requireCondition($r->user()->account_type==='student',403);
   if($kind==='clearance'){$configured=json_decode(DB::table('settings')->where('key','staff.clearance-slots')->value('value')??'[]',true);if($configured)config(['portal.fields.clearance.schedule'=>'select:'.implode(',',array_unique(array_column(array_filter($configured,fn($s)=>($s['open']??false)&&$s['date']>today()->format('Y-m-d')),'start')))]);}
@@ -15,7 +15,7 @@ class RequestController extends Controller {
   return view('transactions.form',['kind'=>$kind,'draft'=>$draft,'draftDetails'=>$draft?json_decode($draft->details,true):[],'draftFiles'=>$draft?json_decode($draft->files,true):[],'organizations'=>Organization::all(),'seminars'=>Event::where('type','seminar')->where('status','published')->where('starts_at','>',now())->get()]);
  }
  public function store(Request $r,string $kind){
-  $this->requireCondition(array_key_exists($kind,ServiceRequest::kinds()),404);$this->requireCondition($r->user()->profile_complete,422,'Complete your profile first.');
+  $this->requireCondition(array_key_exists($kind,ServiceRequest::kinds())&&!in_array($kind,['organization-deletion'],true),404);$this->requireCondition($r->user()->profile_complete,422,'Complete your profile first.');
   if(in_array($kind,['scholarship','leadership','activity','achievement','seminar','clearance']))$this->requireCondition($r->user()->account_type==='student',403);
   if($kind==='clearance'){$configured=json_decode(DB::table('settings')->where('key','staff.clearance-slots')->value('value')??'[]',true);if($configured)config(['portal.fields.clearance.schedule'=>'select:'.implode(',',array_unique(array_column($configured,'start')))]);}
   $rules=['declaration'=>'accepted'];$fields=config('portal.fields.'.$kind,[]);

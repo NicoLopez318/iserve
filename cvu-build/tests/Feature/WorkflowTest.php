@@ -191,17 +191,38 @@ class WorkflowTest extends TestCase {
  }
  public function test_student_profile_course_dropdown_preserves_and_saves_courses():void
  {
-  $student=$this->user(extra:['course'=>'bsit']);
+  Storage::fake('local');$student=$this->user(extra:['course'=>'bsit']);$enrollment=UploadedFile::fake()->create('enrollment.pdf',10,'application/pdf');
   $this->user(extra:['course'=>'BSCS']);
   $this->actingAs($student)->get('/profile/setup')->assertOk()
    ->assertSee('<select name="course"',false)->assertSee('value="bsit" selected',false)
    ->assertSee('value="BSCS"',false);
   $profile=['name'=>$student->name,'account_type'=>'student','student_id'=>$student->student_id,'year_level'=>'3rd Year'];
-  $this->from('/profile/setup')->post('/profile',$profile+['course'=>'__other__'])
+  $this->from('/profile/setup')->post('/profile',$profile+['course'=>'__other__','enrollment_form'=>$enrollment])
    ->assertRedirect('/profile/setup')->assertSessionHasErrors('other_course');
-  $this->post('/profile',$profile+['course'=>'__other__','other_course'=>'BS Mathematics'])
+  $this->post('/profile',$profile+['course'=>'__other__','other_course'=>'BS Mathematics','enrollment_form'=>$enrollment])
    ->assertRedirect('/home')->assertSessionHasNoErrors();
   $this->assertSame('BS Mathematics',$student->fresh()->course);
+ }
+ public function test_student_profile_requires_and_stores_enrollment_form():void
+ {
+   Storage::fake('local');$admin=$this->user('admin',['account_type'=>'employee','student_id'=>null,'course'=>null,'year_level'=>null]);$student=$this->user();$profile=['name'=>$student->name,'account_type'=>'student','student_id'=>$student->student_id,'course'=>$student->course,'year_level'=>$student->year_level];
+  $this->actingAs($student)->from('/profile/setup')->post('/profile',$profile)
+   ->assertRedirect('/profile/setup')->assertSessionHasErrors('enrollment_form');
+  $upload=UploadedFile::fake()->create('enrollment-form.pdf',10,'application/pdf');
+  $this->post('/profile',$profile+['enrollment_form'=>$upload])
+   ->assertRedirect('/home')->assertSessionHasNoErrors();
+  $stored=$student->fresh()->preferences['enrollment_form'];
+  $this->assertSame('enrollment-form.pdf',$stored['name']);
+  $this->assertSame('pending',$stored['status']);
+  Storage::assertExists($stored['path']);
+   $this->assertSame('Bonafide verification pending: '.$student->name,$admin->notifications()->latest()->first()->data['title']);
+  $replacement=UploadedFile::fake()->create('enrollment-form-new.pdf',10,'application/pdf');
+  $this->post('/profile',$profile+['enrollment_form'=>$replacement])
+   ->assertRedirect('/home')->assertSessionHasNoErrors();
+  $updated=$student->fresh()->preferences['enrollment_form'];
+  $this->assertSame('enrollment-form-new.pdf',$updated['name']);
+  Storage::assertExists($updated['path']);
+  Storage::assertMissing($stored['path']);
  }
  private function assignment(User $u):Assignment{return Assignment::create(['user_id'=>$u->id,'record_number'=>uniqid('CV-'),'offense'=>'Conduct','severity'=>'Minor','department'=>'IT','supervisor'=>'Supervisor','required_minutes'=>120]);}
  public function test_activity_drafts_are_private_and_submit_retained_documents():void{
@@ -322,7 +343,8 @@ class WorkflowTest extends TestCase {
   $this->assertNotNull($verificationUrl);
   $this->get($verificationUrl)->assertRedirect('/profile/setup');
   $this->assertTrue($student->fresh()->hasVerifiedEmail());
-  $this->post('/profile',['name'=>'Test Student','account_type'=>'student','student_id'=>'VERIFY-001','course'=>'BSIT','year_level'=>'1st Year'])
+  Storage::fake('local');
+  $this->post('/profile',['name'=>'Test Student','account_type'=>'student','student_id'=>'VERIFY-001','course'=>'BSIT','year_level'=>'1st Year','enrollment_form'=>UploadedFile::fake()->create('verification-enrollment.pdf',10,'application/pdf')])
    ->assertRedirect('/home')->assertSessionHasNoErrors();
   Mail::fake();
   $this->post('/apply/complaint',['declaration'=>1,'details'=>[

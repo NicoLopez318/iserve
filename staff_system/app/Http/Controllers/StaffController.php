@@ -1,6 +1,6 @@
 <?php
 namespace App\Http\Controllers;
-use App\Models\{User,ServiceRequest,Assignment,Attendance,Journal,Event,Point};
+use App\Models\{User,ServiceRequest,Organization,Assignment,Attendance,Journal,Event,Point};
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\{DB,Storage,Validator};
 use Illuminate\Support\Str;
@@ -54,6 +54,17 @@ class StaffController extends Controller {
    if($q->kind==='scholarship'&&in_array($v['status'],['unit_approved','approved'])){
     $rate=$v['discount_rate']??($details['discount_rate']??null);$this->requireCondition($rate&&$rate>0&&$rate<=100,422,'Specify a discount rate.');$details['discount_rate']=(int)$rate;
    }
+   if($q->kind==='organization-deletion'){
+    $organizationId=(int)($details['organization_id']??0);
+    $organization=$organizationId?Organization::lockForUpdate()->find($organizationId):null;
+    $this->requireCondition($organization||$v['status']!=='approved',422,'This organization no longer exists.');
+    if($v['status']==='approved'){
+     $this->requireCondition($r->user()->role==='admin'&&$q->status==='awaiting_admin',403,'Only Admin can complete the final organization deletion approval.');
+     $organization->members()->update(['organization_id'=>null,'position'=>null]);
+     $organization->delete();
+     DB::table('settings')->where('key','staff.organization.'.$organizationId)->delete();
+    }
+   }
    if($q->kind==='achievement'&&$v['status']==='unit_approved'&&isset($v['awarded_points']))$details['awarded_points']=(int)$v['awarded_points'];
    if($q->kind==='clearance'&&$v['status']==='unit_approved'){$this->requireCondition(($details['identity_verified']??false)||$r->boolean('identity_verified'),422,'Verify the student identity before clearing.');$this->requireCondition(($details['hymn_completed']??false)||$r->boolean('hymn_completed'),422,'Confirm the UCU Hymn requirement before clearing.');$details['identity_verified']=true;$details['hymn_completed']=true;}
    if($v['status']==='approved'){
@@ -75,7 +86,9 @@ class StaffController extends Controller {
    if($v['status']==='unit_approved')\App\Support\StaffAlerts::role('assistant','Unit approved: '.$q->ticket,'/workspace/request/'.$q->id);
    if($v['status']==='awaiting_admin')\App\Support\StaffAlerts::role('admin','Forwarded transaction: '.$q->ticket,'/workspace/request/'.$q->id);
    if(in_array($v['status'],['approved','needs_revision','rejected']))\App\Support\StaffAlerts::role($q->office(),'Review update: '.$q->ticket,'/workspace/request/'.$q->id,'feedback',$r->user()->id);
-   $studentUrl=rtrim(config('app.student_portal_url','http://127.0.0.1:8001'),'/').(in_array($q->kind,['readmission','clearance','seminar'])&&$q->status!=='needs_revision'?'/cvu/submitted/':'/requests/').$q->id;
+   $studentUrl=$q->kind==='organization-deletion'
+    ?rtrim(config('portal.staff_url','http://127.0.0.1:8002'),'/').'/workspace/request/'.$q->id
+    :rtrim(config('app.student_portal_url','http://127.0.0.1:8001'),'/').(in_array($q->kind,['readmission','clearance','seminar'])&&$q->status!=='needs_revision'?'/cvu/submitted/':'/requests/').$q->id;
    $title=$q->ticket.' '.$v['status'];
    $subject='iServe request update: '.$q->ticket;
    $message=$note??'';

@@ -62,6 +62,12 @@
                     <div class="slu-org-manage-actions">
                         <button class="sfu-button" type="button" data-dialog="{{ $memberDialog }}">Add / Accept Member</button>
                         <button class="sfu-button slu-org-roles-button" type="button" data-dialog="{{ $rolesDialog }}">Manage Officer Roles</button>
+                        @if($entry['deletionRequest'])
+                            <p class="muted" role="status">Deletion request: {{ ucwords(str_replace('_', ' ', $entry['deletionRequest']->status)) }}.</p>
+                        @else
+                            @php($deleteDialog = 'organization-deletion-'.$organization->id)
+                            <button class="sfu-button outline" type="button" data-dialog="{{ $deleteDialog }}">Request Organization Deletion</button>
+                        @endif
                     </div>
                 </div>
             </div>
@@ -69,5 +75,22 @@
 
         @include('workspace.organization-member-dialog', ['dialogId'=>$memberDialog, 'title'=>'Add / Accept Member', 'candidates'=>$students->whereNull('organization_id'), 'adding'=>true])
         @include('workspace.organization-member-dialog', ['dialogId'=>$rolesDialog, 'title'=>'Manage Officer Roles', 'candidates'=>$organization->members, 'adding'=>false])
+        @if(!$entry['deletionRequest'])
+            <dialog id="{{ $deleteDialog }}" aria-labelledby="{{ $deleteDialog }}-title"
+                @if(old('_dialog') === $deleteDialog) open data-auto-open @endif>
+                <button type="button" class="close-dialog" data-close aria-label="Close">Ã—</button>
+                <form class="panel" method="post" action="{{ route('staff.organization-deletion.request', ['organization'=>$organization]) }}">
+                    @csrf
+                    <input type="hidden" name="_dialog" value="{{ $deleteDialog }}">
+                    <h2 id="{{ $deleteDialog }}-title">Request Organization Deletion</h2>
+                    <p class="muted">This request must be approved by the Assistant and then the Admin before the organization is removed.</p>
+                    <label class="field">Reason for deletion
+                        <textarea name="reason" minlength="10" maxlength="3000" required>{{ old('reason') }}</textarea>
+                    </label>
+                    @error('reason')<p class="sfu-review-error" role="alert">{{ $message }}</p>@enderror
+                    <div class="actions"><button class="danger">Submit Deletion Request</button></div>
+                </form>
+            </dialog>
+        @endif
     @endforeach
 @endpush

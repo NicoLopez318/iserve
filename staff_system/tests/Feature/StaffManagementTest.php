@@ -421,7 +421,59 @@ class StaffManagementTest extends TestCase {
   $this->assertSame([],\App\Support\StaffDrafts::listing($head,'scholar'));
   $disk->assertExists($path);
  }
- private function actor(string $role):User{return User::create(['name'=>'Test '.$role,'email'=>uniqid().'@example.test','username'=>uniqid('staff'),'password'=>'TestingPassword123!','role'=>$role,'account_type'=>$role==='student'?'student':'employee','student_id'=>$role==='student'?uniqid('ST-'):null,'course'=>$role==='student'?'BSIT':null,'year_level'=>'2','profile_complete'=>true,'email_verified_at'=>now(),'preferences'=>['email'=>false,'in_app'=>true]]);}
+ public function test_admin_can_review_pending_bonafide_student_verification():void {
+  Storage::fake('local');
+  $admin=$this->actor('admin');$student=$this->actor('student');
+  $path='enrollment-forms/'.$student->id.'/enrollment.pdf';
+  Storage::put($path,"%PDF-1.4\nstudent enrollment");
+  $student->update(['preferences'=>['enrollment_form'=>[
+   'path'=>$path,'name'=>'enrollment.pdf','size'=>24,'status'=>'pending','uploaded_at'=>now()->toIso8601String(),
+  ]]]);
+
+  $this->actingAs($admin)->get('/workspace/student-verifications')->assertOk()
+   ->assertSeeText('Bonafide Student Verification')->assertSeeText($student->name)
+   ->assertSeeText('enrollment.pdf');
+  $this->get('/workspace/student-verifications?review='.$student->id)->assertOk()
+   ->assertSeeText('Preview Enrollment Form')->assertSeeHtml('name="status" value="approved"');
+  $this->get(route('staff.student-verification.file',['user'=>$student]))
+   ->assertOk()->assertHeader('Content-Type','application/pdf');
+  $this->post(route('staff.student-verification.review',['user'=>$student]),[
+   'status'=>'approved','review_note'=>'Enrollment Form checked by Admin.',
+  ])->assertRedirect()->assertSessionHasNoErrors();
+  $reviewed=$student->fresh();
+  $this->assertSame('approved',$reviewed->preferences['enrollment_form']['status']);
+  $this->assertSame($admin->id,$reviewed->preferences['enrollment_form']['reviewed_by']);
+  $this->assertSame('Bonafide student verification approved',$reviewed->notifications()->latest()->first()->data['title']);
+  }
+ public function test_slu_organization_deletion_requires_assistant_then_admin_approval():void {
+  $slu=$this->actor('slu_head');$assistant=$this->actor('assistant');$admin=$this->actor('admin');$student=$this->actor('student');
+  $organization=Organization::create(['name'=>'Deletion Candidate Organization']);
+  $student->update(['organization_id'=>$organization->id,'position'=>'President']);
+  DB::table('settings')->insert(['key'=>'staff.organization.'.$organization->id,'value'=>json_encode(['acronym'=>'DCO','college'=>'CITE','adviser'=>'Dr. Adviser'])]);
+
+  $this->actingAs($slu)->get('/workspace/organizations')->assertOk()->assertSeeText('Request Organization Deletion');
+  $this->post('/workspace/organization/'.$organization->id.'/deletion-request',['reason'=>'Organization is no longer active and has no continuing activities.'])
+   ->assertRedirect()->assertSessionHasNoErrors();
+  $request=ServiceRequest::where('kind','organization-deletion')->sole();
+  $this->assertSame('pending',$request->status);
+  $this->assertTrue($assistant->notifications()->exists());
+
+  $this->actingAs($assistant)->get('/workspace/inbox')->assertOk()->assertSeeText('Organization Deletion Request')->assertSeeText($request->ticket);
+  $this->post('/staff/requests/'.$request->id,['status'=>'awaiting_admin','review_note'=>'Deletion request reviewed and forwarded for final approval.'])
+   ->assertRedirect()->assertSessionHasNoErrors();
+  $this->assertSame('awaiting_admin',$request->fresh()->status);
+  $this->assertTrue($admin->notifications()->exists());
+
+  $this->actingAs($admin)->get('/workspace/inbox?review='.$request->id)->assertOk()
+   ->assertSeeText('Approve Organization Deletion')->assertSeeText('Organization is no longer active');
+  $this->post('/staff/requests/'.$request->id,['status'=>'approved','review_note'=>'Final Admin approval granted.'])
+   ->assertRedirect()->assertSessionHasNoErrors();
+  $this->assertDatabaseMissing('organizations',['id'=>$organization->id]);
+  $this->assertNull($student->fresh()->organization_id);
+  $this->assertSame('approved',$request->fresh()->status);
+  $this->assertDatabaseMissing('settings',['key'=>'staff.organization.'.$organization->id]);
+ }
+  private function actor(string $role):User{return User::create(['name'=>'Test '.$role,'email'=>uniqid().'@example.test','username'=>uniqid('staff'),'password'=>'TestingPassword123!','role'=>$role,'account_type'=>$role==='student'?'student':'employee','student_id'=>$role==='student'?uniqid('ST-'):null,'course'=>$role==='student'?'BSIT':null,'year_level'=>'2','profile_complete'=>true,'email_verified_at'=>now(),'preferences'=>['email'=>false,'in_app'=>true]]);}
  public function test_attendance_photos_appear_under_their_respective_times():void {
   Storage::set('local',Storage::fake('staff-attendance-evidence'));
   $photo=base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a17kAAAAASUVORK5CYII=');

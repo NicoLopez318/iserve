@@ -1,7 +1,7 @@
 document.addEventListener('DOMContentLoaded',()=>{
  document.querySelectorAll('[data-password]').forEach(b=>b.addEventListener('click',()=>{const i=b.parentElement.querySelector('input');i.type=i.type==='password'?'text':'password';b.setAttribute('aria-label',i.type==='password'?'Show password':'Hide password');}));
  document.querySelectorAll('[data-menu]').forEach(b=>b.addEventListener('click',()=>{const el=document.getElementById(b.dataset.menu);if(el.id==='sidebar'){el.classList.toggle('mobile-open');b.setAttribute('aria-expanded',String(el.classList.contains('mobile-open')));}else{el.hidden=!el.hidden;b.setAttribute('aria-expanded',String(!el.hidden));}}));
- const select=document.getElementById('account-type');if(select){const update=()=>document.querySelectorAll('[data-account]').forEach(el=>{el.hidden=el.dataset.account!==select.value;el.querySelectorAll('input,select').forEach(i=>{i.disabled=el.hidden;});});select.addEventListener('change',update);update();}
+ const select=document.getElementById('account-type');if(select){const enrollmentForm=document.getElementById('profile-enrollment-form');const update=()=>{document.querySelectorAll('[data-account]').forEach(el=>{el.hidden=el.dataset.account!==select.value;el.querySelectorAll('input,select').forEach(i=>{i.disabled=el.hidden;});});if(enrollmentForm)enrollmentForm.required=select.value==='student'&&enrollmentForm.dataset.enrollmentPresent!=='true';};select.addEventListener('change',update);update();}
  const profileCourse = document.getElementById('profile-course');
  if (profileCourse) {
   const otherCourse = document.getElementById('profile-other-course');

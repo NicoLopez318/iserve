@@ -124,9 +124,12 @@ class ServiceRequest extends Model {
   $path=is_array($file)?($file['path']??null):$file;
   return is_string($path)&&trim($path)!==''?$path:null;
  }
- public static function kinds():array{return ['scholarship'=>'Scholarship Application','leadership'=>'Leadership Application','complaint'=>'Complaints','lost'=>'Lost Item','found'=>'Found Item','readmission'=>'Readmission','id-replacement'=>'ID Replacement','clearance'=>'Clearance Appointment','seminar'=>'Seminars','activity'=>'Organization Activity Proposal','achievement'=>'Submit Achievement'];}
- public function office():string{return in_array($this->kind,['scholarship'])?'sfu_head':(in_array($this->kind,['leadership','activity','achievement'])?'slu_head':'cvu_head');}
+ public static function kinds():array{return ['scholarship'=>'Scholarship Application','leadership'=>'Leadership Application','complaint'=>'Complaints','lost'=>'Lost Item','found'=>'Found Item','readmission'=>'Readmission','id-replacement'=>'ID Replacement','clearance'=>'Clearance Appointment','seminar'=>'Seminars','activity'=>'Organization Activity Proposal','achievement'=>'Submit Achievement','organization-deletion'=>'Organization Deletion Request'];}
+ public function office():string{return in_array($this->kind,['scholarship'])?'sfu_head':(in_array($this->kind,['leadership','activity','achievement','organization-deletion'])?'slu_head':'cvu_head');}
  public function reviewActions(User $actor):array{
+  if($this->kind==='organization-deletion')return $actor->role==='assistant'&&in_array($this->status,['pending','in_review'],true)
+   ?['awaiting_admin'=>'Approve & Forward to Admin','rejected'=>'Reject']
+   :($actor->role==='admin'&&$this->status==='awaiting_admin'?['approved'=>'Approve Organization Deletion','rejected'=>'Reject']:[]);
   if($actor->role==='admin')return $this->status==='awaiting_admin'?['approved'=>'Final approval','needs_revision'=>'Return for revision','rejected'=>'Reject']:[];
   if($actor->role==='assistant')return match($this->status){
    'pending','in_review'=>['needs_revision'=>'Return for revision'],

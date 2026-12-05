@@ -26,6 +26,7 @@ Route::middleware(['auth','staff'])->group(function(){
  Route::get('/workspace/report/{report}/receipt',[Portal::class,'reportReceipt']);
  Route::post('/workspace/drafts/{kind}',[App\Http\Controllers\StaffDraftController::class,'store']);
  Route::post('/workspace/organizations',[Portal::class,'organization']);
+ Route::post('/workspace/organization/{organization}/deletion-request',[Portal::class,'organizationDeletionRequest'])->name('staff.organization-deletion.request');
  Route::post('/workspace/organizations/verify-leader',[Portal::class,'verifyOrganizationLeader'])->name('staff.organizations.verify-leader');
  Route::post('/workspace/organization/{organization}/member',[Portal::class,'organizationMember']);
  Route::post('/workspace/event/{event}',[Portal::class,'event']);
@@ -39,6 +40,8 @@ Route::middleware(['auth','staff'])->group(function(){
  Route::post('/workspace/clearance/confirm',[Portal::class,'confirmClearanceAppointments'])->name('staff.clearance.confirm');
  Route::post('/workspace/clearance/{serviceRequest}/appointment',[Portal::class,'clearanceAppointment'])->name('staff.clearance.appointment');
  Route::post('/workspace/settings',[Portal::class,'settings']);
+ Route::get('/workspace/student-verifications/{user}/file',[Portal::class,'studentVerificationFile'])->name('staff.student-verification.file');
+ Route::post('/workspace/student-verifications/{user}',[Portal::class,'studentVerificationReview'])->name('staff.student-verification.review');
  Route::get('/workspace/backup',[Portal::class,'backup']);
  Route::post('/workspace/points-rules',[Portal::class,'rules']);
  Route::post('/workspace/adjustments',[Portal::class,'adjustment']);

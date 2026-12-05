@@ -4,6 +4,8 @@
 @php($monitor=in_array($role,['admin','assistant']))
 @if($role === 'admin' && $page === 'dashboard')
  @include('workspace.admin-dashboard')
+@elseif($role === 'admin' && $page === 'student-verifications')
+ @include('workspace.student-verifications')
 @elseif($role === 'cvu_head' && $page === 'dashboard')
  @include('workspace.cvu-dashboard')
 @elseif($role === 'cvu_head' && in_array($page, ['complaints', 'lost-found', 'readmission', 'id-replacement'], true))

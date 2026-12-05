@@ -21,7 +21,7 @@ class StaffPortalController extends Controller
    'sfu_head'=>['dashboard'=>'Dashboard','applications'=>'Discount Applications','reports'=>'Reports','settings'=>'Settings'],
    'slu_head'=>['dashboard'=>'Dashboard','organizations'=>'Organizations','proposals'=>'Proposals','events'=>'Events & Activities','achievements'=>'Achievements','points'=>'Leaderboards & Points','reports'=>'Reports','content'=>'Portal Content','settings'=>'Settings'],
    'assistant'=>['dashboard'=>'Dashboard','inbox'=>'Report Inbox','leadership'=>'Student Leadership','scholarship'=>'Scholarship & Financial','values'=>'Character & Values','history'=>'Submission History','settings'=>'Settings'],
-   'admin'=>['dashboard'=>'Dashboard','inbox'=>'Report for Review','organization-documents'=>'Organization Documents','leadership'=>'Student Leadership','scholarship'=>'Scholarship & Financial','values'=>'Character & Values','history'=>'Review History','settings'=>'Settings'],
+   'admin'=>['dashboard'=>'Dashboard','inbox'=>'Report for Review','organization-documents'=>'Organization Documents','student-verifications'=>'Student Verification','leadership'=>'Student Leadership','scholarship'=>'Scholarship & Financial','values'=>'Character & Values','history'=>'Review History','settings'=>'Settings'],
    default=>[],
   };
   return $menus ? $menus+['organization-documents'=>'Organization Documents'] : [];
@@ -175,6 +175,14 @@ class StaffPortalController extends Controller
   $sfuDashboard=$page==='dashboard'&&$r->user()->role==='sfu_head';
   $sluDashboard=$page==='dashboard'&&$r->user()->role==='slu_head';
   $cvuDashboard=$page==='dashboard'&&$r->user()->role==='cvu_head';
+  $studentVerificationPage=$page==='student-verifications';
+  $studentVerifications=collect();
+  $selectedStudentVerification=null;
+  if($studentVerificationPage){
+   $this->only($r,'admin');
+   $studentVerifications=User::where('account_type','student')->where('preferences->enrollment_form->status','pending')->latest('updated_at')->get();
+   $selectedStudentVerification=$r->filled('review')?User::whereKey($r->integer('review'))->where('account_type','student')->where('preferences->enrollment_form->status','pending')->first():$studentVerifications->first();
+  }
   $cvuComplaints=$page==='complaints'&&$r->user()->role==='cvu_head';
   $cvuLostFound=$page==='lost-found'&&$r->user()->role==='cvu_head';
   $cvuReadmission=$page==='readmission'&&$r->user()->role==='cvu_head';
@@ -408,7 +416,7 @@ class StaffPortalController extends Controller
    foreach($design['cards'] as $i=>$card)$design['cards'][$i]['value']=$dashboardCounts[$card['label']];
   }
   $selectedRequest=null;$selectedHistory=collect();
-  if(!$r->filled('report')&&$r->filled('review')){$r->validate(['review'=>'integer|min:1']);$selectedRequest=$this->scope($r)->findOrFail($r->integer('review'));}
+   if(!$studentVerificationPage&&!$r->filled('report')&&$r->filled('review')){$r->validate(['review'=>'integer|min:1']);$selectedRequest=$this->scope($r)->findOrFail($r->integer('review'));}
   elseif($sfuDashboard)$selectedRequest=$requests->first();
   if($selectedRequest){$selectedRequest->load(['user','reviewer']);$selectedHistory=DB::table('audit_logs')->leftJoin('users','users.id','=','audit_logs.user_id')->where('subject',$selectedRequest->ticket)->select('audit_logs.*','users.name')->orderBy('audit_logs.id')->get();}
   $canConfirmSelectedClearance=$cvuClearance&&$selectedRequest?->kind==='clearance'
@@ -431,7 +439,29 @@ class StaffPortalController extends Controller
   $sluActivity=$sluDashboard?$this->sluActivity($r):collect();
   $orgDirectory=$sluOrganizations&&!$membershipTab?$this->organizationDirectory($r,$organizations,$organizationPoints):null;
   $orgForm=$sluOrganizations?$this->organizationFormOptions():null;
-  return view('workspace.page',compact('selectedReport','reportHistory','selectedRequest','selectedHistory','page','menus','design','requests','reports','reportPeriods','sluReportActivity','cvuReportHistory','cvuReportPreview','cvuHistoryReport','cvuReportSubmissionDates','counts','reportCounts','organizations','events','eventVenues','eventCalendar','seminarOverview','assignments','students','attendance','journals','points','leadershipPoints','scoringPublication','scoringHistory','audit','contentLibrary','slots','clearanceBookings','clearanceAvailability','canConfirmClearance','canConfirmSelectedClearance','rules','sfuPrograms','sfuSummary','fullSluQueue','fullProposalQueue','sluDeadlines','sluActivity','membershipTab','orgDirectory','orgForm','achievementCategories','achievementMatch','cvuSummary','cvuReviewQueue','cvuCommunityStats','archivedRequestCount','communityHourLimits','checkedStudent','community','adminOverview'));
+  return view('workspace.page',compact('selectedReport','reportHistory','selectedRequest','selectedHistory','page','menus','design','requests','reports','reportPeriods','sluReportActivity','cvuReportHistory','cvuReportPreview','cvuHistoryReport','cvuReportSubmissionDates','counts','reportCounts','organizations','events','eventVenues','eventCalendar','seminarOverview','assignments','students','attendance','journals','points','leadershipPoints','scoringPublication','scoringHistory','audit','contentLibrary','slots','clearanceBookings','clearanceAvailability','canConfirmClearance','canConfirmSelectedClearance','rules','sfuPrograms','sfuSummary','fullSluQueue','fullProposalQueue','sluDeadlines','sluActivity','membershipTab','orgDirectory','orgForm','achievementCategories','achievementMatch','cvuSummary','cvuReviewQueue','cvuCommunityStats','archivedRequestCount','communityHourLimits','checkedStudent','community','adminOverview','studentVerificationPage','studentVerifications','selectedStudentVerification'));
+ }
+
+ public function studentVerificationFile(Request $r,User $user){
+  $this->only($r,'admin');
+  $file=$user->preferences['enrollment_form']??null;
+  $path=is_array($file)?($file['path']??null):null;
+  abort_unless($user->account_type==='student'&&filled($path)&&Storage::exists($path),404);
+  $mime=Storage::mimeType($path);
+  if(in_array($mime,['application/pdf','image/jpeg','image/png'],true))return Storage::response($path,$file['name']??basename($path),['Content-Type'=>$mime,'Cache-Control'=>'private, no-store']);
+  return Storage::download($path,$file['name']??basename($path));
+ }
+
+ public function studentVerificationReview(Request $r,User $user){
+  $this->only($r,'admin');
+  $v=$r->validate(['status'=>'required|in:approved,rejected','review_note'=>'nullable|string|max:3000']);
+  $preferences=$user->preferences??[];$file=$preferences['enrollment_form']??null;
+  $this->requireCondition($user->account_type==='student'&&is_array($file)&&($file['status']??null)==='pending',422,'This Enrollment Form is no longer pending review.');
+  $file['status']=$v['status'];$file['review_note']=$v['review_note']??null;$file['reviewed_by']=$r->user()->id;$file['reviewed_at']=now()->toIso8601String();
+  $preferences['enrollment_form']=$file;$user->update(['preferences'=>$preferences]);
+  $this->audit($r,'student_verification.'.$v['status'],$user->student_id?:'user:'.$user->id,$v['review_note']??'');
+  \App\Support\StaffAlerts::account($user,'Bonafide student verification '.($v['status']==='approved'?'approved':'needs resubmission'),'/profile',message:$v['review_note']??'');
+  return back()->with('success','Student verification updated.');
  }
 
  private function adminDashboardOverview(array $units,LengthAwarePaginator $reports,Collection $audit):array
@@ -778,15 +808,18 @@ class StaffPortalController extends Controller
  }
  private function organizationDirectory(Request $request,Collection $organizations,Collection $points):array
  {
-  $metadata=DB::table('settings')->whereIn('key',$organizations->map(fn($organization)=>'staff.organization.'.$organization->id)->all())->pluck('value','key');
+   $metadata=DB::table('settings')->whereIn('key',$organizations->map(fn($organization)=>'staff.organization.'.$organization->id)->all())->pluck('value','key');
+   $deletionRequests=ServiceRequest::where('kind','organization-deletion')
+    ->whereIn('status',['pending','in_review','unit_approved','awaiting_admin'])->latest('id')->get()
+    ->keyBy(fn($request)=>(string)($request->details['organization_id']??''));
   $statuses=['active'=>'Active','for_renewal'=>'For Renewal','needs_attention'=>'Needs Attention'];
-  $rows=$organizations->sortBy('name',SORT_NATURAL|SORT_FLAG_CASE)->map(function($organization)use($metadata,$points,$statuses){
+   $rows=$organizations->sortBy('name',SORT_NATURAL|SORT_FLAG_CASE)->map(function($organization)use($metadata,$points,$statuses,$deletionRequests){
    $details=json_decode($metadata['staff.organization.'.$organization->id]??'[]',true)??[];
    $status=Str::of($details['status']??'active')->lower()->replace([' ','-'],'_')->toString();
    return [
     'organization'=>$organization,'college'=>$details['college']??'','adviser'=>$details['adviser']??'',
     'acronym'=>$details['acronym']??'','status'=>isset($statuses[$status])?$status:'active',
-    'points'=>(int)($points[$organization->id]??0),
+     'points'=>(int)($points[$organization->id]??0),'deletionRequest'=>$deletionRequests->get((string)$organization->id),
    ];
   });
   $departments=$rows->pluck('college')->filter()->unique()->sort(SORT_NATURAL|SORT_FLAG_CASE);
@@ -1140,6 +1173,27 @@ class StaffPortalController extends Controller
    StaffDrafts::consume($r->user(),'organization',$draftId);
   },3);
   return back()->with('success','Organization created.');
+ }
+ public function organizationDeletionRequest(Request $r,Organization $organization)
+ {
+  $this->only($r,'slu_head');
+  $reason=$r->validate(['reason'=>'required|string|min:10|max:3000'])['reason'];
+  $request=DB::transaction(function()use($r,$organization,$reason){
+   $current=Organization::lockForUpdate()->findOrFail($organization->id);
+   $open=ServiceRequest::where('kind','organization-deletion')
+    ->whereIn('status',['pending','in_review','unit_approved','awaiting_admin'])
+    ->where(fn($query)=>$query->where('details->organization_id',(string)$current->id)->orWhere('details->organization_id',$current->id))
+    ->lockForUpdate()->exists();
+   $this->rejectIf($open,422,'This organization already has a pending deletion request.');
+   $item=ServiceRequest::create([
+    'user_id'=>$r->user()->id,'ticket'=>'ORG-DEL-'.now()->format('ymd').'-'.strtoupper(Str::random(6)),
+    'kind'=>'organization-deletion','details'=>['organization_id'=>$current->id,'organization_name'=>$current->name,'reason'=>$reason],
+   ]);
+   $this->audit($r,'organization.deletion_requested',(string)$current->id,$reason);
+   return $item;
+  });
+  \App\Support\StaffAlerts::role('assistant','Organization deletion request: '.$organization->name,'/workspace/request/'.$request->id);
+  return back()->with('success','Organization deletion request sent to the Assistant for approval.');
  }
  public function organizationMember(Request $r,Organization $organization){$this->only($r,'slu_head');$v=$r->validate(['user_id'=>'required|exists:users,id','position'=>'required|in:Member,President,Vice President,Secretary,Treasurer,Auditor,Moderator']);$u=User::findOrFail($v['user_id']);abort_unless($u->account_type==='student'&&(!$u->organization_id||$u->organization_id===$organization->id),422);$u->update(['organization_id'=>$organization->id,'position'=>$v['position']]);$this->audit($r,'organization.member',$organization->name,$u->name.' '.$v['position']);return back()->with('success','Officer/member saved.');}
  public function event(Request $r,Event $event){
