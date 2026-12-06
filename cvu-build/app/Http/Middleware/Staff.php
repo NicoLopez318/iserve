@@ -6,5 +6,5 @@ class Staff { public function handle($request, Closure $next) {
  // Staff reviews belong to the existing staff application, never this student app.
  abort_unless($request->isMethod('GET'),404);
  $path=match($request->path()){'staff/reports'=>'/workspace/reports','staff/export'=>'/staff/export',default=>'/workspace'};
- return redirect()->away(rtrim(env('STAFF_PORTAL_URL','https://goldenrod-turkey-247730.hostingersite.com'),'/').$path);
+ return redirect()->away(rtrim(config('portal.staff_url'),'/').$path);
 } }

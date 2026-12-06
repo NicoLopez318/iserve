@@ -353,6 +353,9 @@ body[data-page="applications"] .sfu-stat div span { max-width: none; overflow-wr
 }
 
 .sfu-attachment img { flex: none; width: calc(12 * var(--review-unit)); height: calc(13 * var(--review-unit)); }
+.sfu-attachment-image { align-items: flex-start; }
+.sfu-attachment-preview { width: min(100%, calc(92 * var(--review-unit))) !important; height: calc(58 * var(--review-unit)) !important; object-fit: contain; border: 1px solid var(--sfu-border); border-radius: calc(3 * var(--review-unit)); background: #fff; }
+.sfu-attachment-image span { overflow-wrap: anywhere; }
 .sfu-attachment-missing { opacity: .55; }
 .sfu-attachment-list {
     display: grid;
@@ -1305,6 +1308,9 @@ body.unit-workspace[data-page="settings"] #change-password .field + .field { mar
 .slu-content-table td:is(:nth-child(2), :nth-child(3), :nth-child(4)) { color: var(--sfu-muted); }
 .slu-content-item { display: flex; gap: calc(8 * var(--u)); align-items: center; }
 .slu-content-thumbnail { flex: none; width: calc(50 * var(--u)); aspect-ratio: 2.5; border-radius: calc(4 * var(--u)); object-fit: cover; background: var(--sfu-border); }
+.slu-content-item > a { display: block; line-height: 0; }
+.slu-content-table td:last-child { white-space: nowrap; }
+.slu-content-table td:last-child .sfu-button { margin: 2px; }
 .slu-content-thumbnail.is-placeholder { display: grid; place-items: center; background: color-mix(in srgb, var(--sfu-muted) 11%, var(--sfu-panel)); }
 .slu-content-thumbnail.is-placeholder::before { content: ''; width: calc(12 * var(--u)); aspect-ratio: 1; background: var(--sfu-muted); mask: url('/staff-assets/21-5559.svg') center / contain no-repeat; }
 .slu-content-status.is-scheduled { color: #975b00; }
@@ -1325,7 +1331,10 @@ body.unit-workspace[data-page="settings"] #change-password .field + .field { mar
 .slu-content-slides { position: relative; overflow: hidden; border-radius: 8px; }
 .slu-content-slide { display: flex; position: relative; align-items: center; min-height: clamp(154px, 13.4vw, 218px); background: linear-gradient(110deg, #443034, #805b60); color: white; }
 .slu-content-slide[hidden] { display: none; }
-.slu-content-slide > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.slu-content-slide > img, .slu-content-slide-image-link, .slu-content-slide-image-link img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.slu-content-slide-image-link { z-index: 0; display: block; }
+.slu-content-edit-image-link { display: block; width: min(360px, 100%); margin: 8px 0 16px; }
+.slu-content-edit-image { display: block; width: 100%; max-height: 180px; object-fit: contain; border: 1px solid var(--sfu-border); border-radius: 6px; background: var(--sfu-panel); }
 .slu-content-slide::before { content: ''; position: absolute; z-index: 1; inset: 0; background: linear-gradient(90deg, #211b20df, #20191b6b 65%, #211b203b); }
 .slu-content-slide-copy { position: relative; z-index: 2; width: min(85%, 425px); margin-inline: clamp(38px, 6vw, 72px); padding-block: 12px; }
 .slu-content-slide-copy > span { display: inline-block; padding: 4px 8px; border-radius: 6px; background: #ce0808; font-size: 10px; font-weight: 600; }
@@ -1494,6 +1503,7 @@ body.unit-workspace[data-page="settings"] #change-password .field + .field { mar
 .slu-org-manage-monogram { display: grid; place-items: center; flex: none; width: 47px; height: 47px; border: 1.5px solid #71331a; border-radius: 50%; background: #f36b28; color: #fff3d6; font-size: 26px; font-weight: 800; }
 .slu-org-manage-banner h2 { margin: 0; font-size: 16px; line-height: 1.3; overflow-wrap: anywhere; }
 .slu-org-manage-banner p { margin: 2px 0 0; color: inherit; font-size: 10px; }
+.slu-org-edit-button { flex: none; margin-left: auto; min-height: 29px; padding: 5px 9px; border-radius: 6px; font-size: 10px; }
 .slu-org-manage-body { padding: 0 13px 4px; }
 .slu-org-manage-facts { display: grid; gap: 5px; margin: 14px 0 20px; font-size: 13px; }
 .slu-org-manage-facts > div { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px; }
@@ -1501,6 +1511,8 @@ body.unit-workspace[data-page="settings"] #change-password .field + .field { mar
 .slu-org-manage-facts dt img { width: 15px; height: 15px; object-fit: contain; filter: brightness(0); }
 .Dark .slu-org-manage-facts dt img { filter: brightness(0) invert(1); }
 .slu-org-manage-facts dd { margin: 0; overflow-wrap: anywhere; }
+.slu-org-description-fact { align-items: flex-start !important; }
+.slu-org-description-fact dd { max-width: 100%; color: var(--sfu-muted); line-height: 1.35; }
 .slu-org-verified { color: #108313; }
 .Dark .slu-org-verified { color: #84d285; }
 
@@ -1588,6 +1600,8 @@ body.unit-workspace[data-page="settings"] #change-password .field + .field { mar
 .slu-portal-switch input:checked + span::after { transform: translateX(23px); }
 .slu-portal-switch input:focus-visible + span { outline: 2px solid var(--sfu-red); outline-offset: 2px; }
 .slu-org-create-dialog .slu-create-portal-row p label { display: inline; cursor: pointer; }
+.slu-edit-description { display: grid; gap: 4px; margin: 12px 8px 0; font-size: 11px; font-weight: 500; }
+.slu-edit-description textarea { resize: vertical; }
 .slu-create-actions { display: flex; align-items: stretch; justify-content: flex-end; gap: 18px; margin: 12px 23px 0 0; }
 .slu-create-actions button { min-height: 39px; padding: 6px 13px; border-radius: 8px; font-size: 11px; font-weight: 700; }
 .slu-create-actions button:nth-child(1) { min-width: 84px; }
@@ -1601,4 +1615,6 @@ body.unit-workspace[data-page="settings"] #change-password .field + .field { mar
     .slu-create-leader-fields, .slu-create-student-preview, .slu-create-help { margin-inline: 0; }
     .slu-create-actions { gap: 5px; margin-right: 0; }
     .slu-create-actions button:nth-child(n) { min-width: 0; padding-inline: 6px; }
+    .slu-org-manage-banner { gap: 9px; }
+    .slu-org-edit-button { padding-inline: 6px; font-size: 9px; }
 }

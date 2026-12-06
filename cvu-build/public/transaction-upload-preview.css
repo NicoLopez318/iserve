@@ -1,0 +1,12 @@
+.transaction-upload-preview { margin-top: 7px; }
+.transaction-upload-preview-item { position: relative; display: inline-flex; align-items: center; gap: 8px; max-width: 100%; padding: 5px 30px 5px 5px; border: 1px solid #d8cccc; border-radius: 8px; background: #fff; color: #514848; }
+.transaction-upload-preview-image { display: block; width: 96px; height: 72px; object-fit: contain; border-radius: 5px; background: #f7f4f4; }
+.transaction-upload-preview-name { max-width: 180px; overflow-wrap: anywhere; font-size: 11px; }
+.transaction-upload-preview-remove { position: absolute; top: 3px; right: 3px; display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; background: #b40000; color: #fff; font-size: 17px; line-height: 1; cursor: pointer; }
+.transaction-upload-preview-remove:hover { background: #7f0000; }
+.transaction-existing-upload { position: relative; display: inline-flex; align-items: flex-start; flex-wrap: wrap; gap: 7px; max-width: 100%; margin: 6px 0; padding: 5px 30px 5px 5px; border: 1px solid #d8cccc; border-radius: 8px; background: #fff; }
+.transaction-existing-upload a { display: block; line-height: 0; }
+.transaction-existing-upload img { display: block; width: 96px; height: 72px; object-fit: contain; border-radius: 5px; background: #f7f4f4; }
+.transaction-existing-upload small { align-self: center; max-width: 180px; color: #665d5d; font-size: 10px; }
+.transaction-existing-upload-remove { position: absolute; top: 3px; right: 3px; display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; background: #b40000; color: #fff; font-size: 17px; line-height: 1; cursor: pointer; }
+.transaction-existing-upload-remove:hover { background: #7f0000; }

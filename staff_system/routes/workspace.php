@@ -10,6 +10,7 @@ Route::middleware(['auth','staff'])->group(function(){
  Route::get('/workspace/organization-documents',[Portal::class,'organizationDocuments'])->name('staff.organization-documents');
  Route::get('/workspace/organization-documents/{serviceRequest}/{key}',[\App\Http\Controllers\RequestController::class,'organizationDocument'])->name('staff.organization-document');
  Route::get('/workspace/organization-documents/{serviceRequest}/{key}/file',[\App\Http\Controllers\RequestController::class,'organizationDocumentFile'])->name('staff.organization-document.file');
+ Route::get('/workspace/organizations', [Portal::class,'page'])->defaults('page','organizations');
  Route::get('/workspace/request/{serviceRequest}',[Portal::class,'request']);
  Route::post('/workspace/request/{serviceRequest}/note',[Portal::class,'requestNote']);
  Route::post('/workspace/request/{serviceRequest}/parent-guardian',[Portal::class,'complaintParentGuardian'])->name('staff.complaints.parent-guardian');
@@ -26,6 +27,7 @@ Route::middleware(['auth','staff'])->group(function(){
  Route::get('/workspace/report/{report}/receipt',[Portal::class,'reportReceipt']);
  Route::post('/workspace/drafts/{kind}',[App\Http\Controllers\StaffDraftController::class,'store']);
  Route::post('/workspace/organizations',[Portal::class,'organization']);
+ Route::patch('/workspace/organization/{organization}',[Portal::class,'updateOrganization'])->name('staff.organization.update');
  Route::post('/workspace/organization/{organization}/deletion-request',[Portal::class,'organizationDeletionRequest'])->name('staff.organization-deletion.request');
  Route::post('/workspace/organizations/verify-leader',[Portal::class,'verifyOrganizationLeader'])->name('staff.organizations.verify-leader');
  Route::post('/workspace/organization/{organization}/member',[Portal::class,'organizationMember']);

@@ -11,14 +11,40 @@ class LeadershipOnboardingController extends Controller
 {
     public function form(Request $request)
     {
-        abort_unless(!$request->user()->isStaff() && $request->user()->account_type === 'student', 403);
-        if ($request->user()->organization_id) return redirect('/portal/leadership');
-        $pending = $request->user()->requests()->where('kind', 'leadership')
+        $user = $request->user();
+        // Staff members review leadership applications from the staff
+        // workspace; they should not receive a confusing 403 when a public
+        // service link is opened while using a staff account.
+        if ($user->isStaff()) return redirect('/staff');
+        abort_unless($user->account_type === 'student', 403, 'Use a student account to submit a leadership application.');
+        if ($user->organization_id) return redirect('/portal/leadership');
+        $pending = $user->requests()->where('kind', 'leadership')
             ->whereIn('status', ['pending', 'in_review', 'unit_approved', 'awaiting_admin'])->latest()->first();
         if ($pending) return redirect('/leadership/submitted/'.$pending->id);
-        $revision = $request->user()->requests()->where('kind', 'leadership')->where('status', 'needs_revision')->latest()->first();
+        $revision = $user->requests()->where('kind', 'leadership')->where('status', 'needs_revision')->latest()->first();
         if ($revision) return redirect('/requests/'.$revision->id);
-        return view('transactions.leadership', ['organizations' => Organization::visibleInStudentPortal()->orderBy('name')->get()]);
+        $organizations = Organization::visibleInStudentPortal()
+            ->select(['id', 'name'])
+            ->orderByRaw('LOWER(name)')
+            ->orderBy('id')
+            ->get();
+        // Do not build the course list only from existing users. A new
+        // student may be the first user from a course, so that query can be
+        // empty and leave the required Course field impossible to submit.
+        $selectedCourse = old('course', $user->course);
+        $courses = collect([$selectedCourse])
+            ->merge(config('portal.courses', []))
+            ->merge(User::where('account_type', 'student')
+                ->whereNotNull('course')
+                ->where('course', '<>', '')
+                ->distinct()
+                ->orderBy('course')
+                ->pluck('course'))
+            ->filter(fn ($course) => is_string($course) && filled($course))
+            ->unique(fn ($course) => mb_strtoupper($course))
+            ->sort(SORT_NATURAL | SORT_FLAG_CASE)
+            ->values();
+        return view('transactions.leadership', compact('organizations', 'courses'));
     }
 
     public function store(Request $request)
@@ -39,6 +65,10 @@ class LeadershipOnboardingController extends Controller
             $documentAttributes['documents.'.$key] = $label;
         }
         $validated = $request->validate($rules, ['documents.*.required' => 'Upload the :attribute.'], $documentAttributes);
+        foreach (['name', 'student_id', 'course'] as $field) {
+            $validated[$field] = mb_strtoupper(trim($validated[$field]));
+        }
+        $validated['details']['position'] = mb_strtoupper(trim($validated['details']['position']));
         $files = [];
         try {
             foreach ($documentAttributes as $field => $label) {

@@ -1,4 +1,79 @@
 (() => {
+  const MAX_SIDE = 1920;
+
+  const readImage = file => new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const image = new Image();
+    image.onload = () => { URL.revokeObjectURL(url); resolve(image); };
+    image.onerror = () => { URL.revokeObjectURL(url); reject(new Error('image')); };
+    image.src = url;
+  });
+
+  const makeBlob = (canvas, quality) => new Promise((resolve, reject) => {
+    canvas.toBlob(blob => blob?.size ? resolve(blob) : reject(new Error('watermark')), 'image/jpeg', quality);
+  });
+
+  const clean = value => String(value || '').replace(/\s+/g, ' ').trim();
+
+  // The browser applies the watermark before upload so this works even when
+  // the local PHP installation does not have the GD image extension enabled.
+  window.iServeWatermarkPhoto = async (input, metadata = {}) => {
+    if (!input?.files?.length || typeof DataTransfer !== 'function') throw new Error('photo');
+    const current = input.files[0];
+    if (input.dataset.watermarked === '1' || current.name.toLowerCase().startsWith('attendance-watermarked-')) return current;
+
+    const image = await readImage(current);
+    const scale = Math.min(1, MAX_SIDE / Math.max(image.naturalWidth || image.width, image.naturalHeight || image.height));
+    const width = Math.max(1, Math.round((image.naturalWidth || image.width) * scale));
+    const height = Math.max(1, Math.round((image.naturalHeight || image.height) * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('watermark');
+    context.drawImage(image, 0, 0, width, height);
+
+    const fontSize = Math.max(14, Math.round(width / 58));
+    const lineHeight = Math.round(fontSize * 1.35);
+    const pad = Math.round(fontSize * 0.85);
+    const title = clean(metadata.title || 'ATTENDANCE');
+    const identity = clean(metadata.name) || 'Student';
+    const studentId = clean(metadata.studentId);
+    const identityLine = studentId ? `${identity} | Student ID: ${studentId}` : identity;
+    const stamp = metadata.timestamp || new Date().toLocaleString();
+    const location = Number.isFinite(Number(metadata.latitude)) && Number.isFinite(Number(metadata.longitude))
+      ? `GPS ${Number(metadata.latitude).toFixed(6)}, ${Number(metadata.longitude).toFixed(6)} +/-${Number.isFinite(Number(metadata.accuracy)) ? Math.round(Number(metadata.accuracy)) : '?'}m`
+      : 'GPS unavailable';
+    const lines = [
+      'iServe | VERIFIED ATTENDANCE',
+      `${title} | ${stamp}`,
+      identityLine,
+      location,
+    ];
+    const boxHeight = pad * 2 + lineHeight * lines.length;
+    const boxTop = Math.max(0, height - boxHeight);
+    const gradient = context.createLinearGradient(0, boxTop, 0, height);
+    gradient.addColorStop(0, 'rgba(8, 18, 35, 0.62)');
+    gradient.addColorStop(1, 'rgba(8, 18, 35, 0.9)');
+    context.fillStyle = gradient;
+    context.fillRect(0, boxTop, width, height - boxTop);
+    context.font = `600 ${fontSize}px Arial, sans-serif`;
+    context.textBaseline = 'top';
+    lines.forEach((line, index) => {
+      context.fillStyle = index === 0 ? '#ffcd53' : '#ffffff';
+      context.fillText(line.slice(0, 180), pad, boxTop + pad + (index * lineHeight));
+    });
+
+    const blob = await makeBlob(canvas, 0.86);
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([blob], `attendance-watermarked-${Date.now()}.jpg`, {type: 'image/jpeg'}));
+    input.files = transfer.files;
+    input.dataset.watermarked = '1';
+    input.setCustomValidity('');
+    input.dispatchEvent(new Event('change', {bubbles: true}));
+    return input.files[0];
+  };
+
   document.querySelectorAll('input[type="file"][capture][required]').forEach(input => {
     const form = input.closest('form');
     if (!form || !navigator.mediaDevices?.getUserMedia || typeof DataTransfer !== 'function') return;
@@ -12,6 +87,7 @@
     const stop = () => { generation++; stream?.getTracks().forEach(track => track.stop()); stream = null; video.srcObject = null; };
     const clear = () => {
       input.value = '';
+      input.dataset.watermarked = '';
       input.setCustomValidity('');
       input.dispatchEvent(new Event('change', {bubbles: true}));
       if (photoUrl) URL.revokeObjectURL(photoUrl);
@@ -52,11 +128,19 @@
         if (attempt !== generation) return;
         if (!blob?.size || blob.size > 5 * 1024 * 1024) throw new Error('capture');
         const transfer = new DataTransfer(); transfer.items.add(new File([blob], 'attendance-camera.jpg', {type: 'image/jpeg'}));
-        input.files = transfer.files; photoUrl = URL.createObjectURL(blob); preview.src = photoUrl; preview.hidden = false;
+        input.files = transfer.files; input.dataset.watermarked = '';
+        photoUrl = URL.createObjectURL(blob); preview.src = photoUrl; preview.hidden = false;
         input.dispatchEvent(new Event('change', {bubbles: true}));
         stop(); video.hidden = true; capture.hidden = true; retake.hidden = false; status.textContent = 'Photo captured. You can now submit your attendance.';
       } catch { showFallback('Could not capture the photo.'); }
       finally { capture.disabled = false; }
+    });
+    input.addEventListener('change', () => {
+      if (!input.files.length) { input.dataset.watermarked = ''; return; }
+      if (!input.files[0].name.toLowerCase().startsWith('attendance-watermarked-')) input.dataset.watermarked = '';
+      if (photoUrl) URL.revokeObjectURL(photoUrl);
+      photoUrl = URL.createObjectURL(input.files[0]);
+      preview.src = photoUrl; preview.hidden = false;
     });
     input.required = false; input.hidden = true; input.closest('.camera-input')?.classList.add('live-camera-trigger');
     input.parentElement.insertAdjacentElement('afterend', box);
@@ -69,5 +153,30 @@
     });
     document.addEventListener('visibilitychange', () => { if (document.hidden) { stop(); capture.hidden = true; } });
     window.addEventListener('pagehide', stop);
+  });
+
+  document.querySelectorAll('form[data-watermark-submit]:not([data-attendance-location])').forEach(form => {
+    const photo = form.elements.photo;
+    if (!photo) return;
+    photo.addEventListener('change', () => photo.setCustomValidity(''));
+    form.addEventListener('submit', event => {
+      if (event.defaultPrevented || photo.dataset.watermarked === '1') return;
+      event.preventDefault();
+      if (!photo.files.length) return;
+      const button = event.submitter;
+      if (button) button.disabled = true;
+      window.iServeWatermarkPhoto(photo, {
+        title: form.dataset.watermarkTitle,
+        name: form.dataset.watermarkName,
+        studentId: form.dataset.watermarkStudentId,
+      }).then(() => {
+        if (button) button.disabled = false;
+        form.requestSubmit(button || undefined);
+      }).catch(() => {
+        if (button) button.disabled = false;
+        photo.setCustomValidity('The attendance watermark could not be applied. Choose or capture the photo again.');
+        photo.reportValidity();
+      });
+    });
   });
 })();

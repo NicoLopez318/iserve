@@ -16,6 +16,7 @@ class ScholarOnboardingController extends Controller {
  private function openApplication(User $user){return $user->requests()->where('kind','scholarship')->whereIn('status',['pending','in_review','unit_approved','awaiting_admin','needs_revision'])->latest()->first();}
  private function applicationUrl(ServiceRequest $application):string{if(in_array($application->status,['unit_approved','awaiting_admin','approved']))return '/portal/scholar';return $application->status==='needs_revision'?'/requests/'.$application->id:'/scholar/submitted/'.$application->id;}
  public function form(Request $request){
+  if($request->user()->isStaff())return redirect('/staff');
   if($this->student($request)->hasScholarPortalAccess())return redirect('/portal/scholar');
   $user=$this->student($request);if($pending=$this->openApplication($user))return redirect($this->applicationUrl($pending));
   $courses=User::whereNotNull('course')->where('course','<>','')->distinct()->orderBy('course')->pluck('course');
@@ -34,6 +35,7 @@ class ScholarOnboardingController extends Controller {
   return redirect('/apply/scholarship');
  }
  public function documents(Request $request){
+  if($request->user()->isStaff())return redirect('/staff');
   $user=$this->student($request);if($pending=$this->openApplication($user))return redirect($this->applicationUrl($pending));
   if(!$user->profile_complete||!$user->student_id||!$user->course||!$user->year_level)return redirect('/scholar/information');
   return view('transactions.scholar-documents',['maxFiles'=>self::MAX_FILES_PER_REQUIREMENT,'maxTotalMb'=>self::MAX_TOTAL_MB]);

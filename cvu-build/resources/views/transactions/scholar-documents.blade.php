@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Scholar Information · iServe</title><link rel="stylesheet" href="{{ asset('app.css') }}"><link rel="stylesheet" href="{{ asset('scholar-onboarding.css') }}?v=20261206"><script src="{{ asset('scholar-documents.js') }}?v=2" defer></script><link rel="stylesheet" href="{{ asset('responsive.css') }}?v=20261112"><script src="{{ asset('upload-validation.js') }}?v=2" defer></script></head>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Scholar Information · iServe</title><link rel="stylesheet" href="{{ asset('app.css') }}"><link rel="stylesheet" href="{{ asset('scholar-onboarding.css') }}?v=20261206"><script src="{{ asset('scholar-documents.js') }}?v=2" defer></script><link rel="stylesheet" href="{{ asset('responsive.css') }}?v=20261112"><script src="{{ asset('upload-validation.js') }}?v=20261206.1" defer></script></head>
 <body class="scholar-information-screen">
 <a class="scholar-home" href="/" aria-label="Return to home"><svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true"><path fill="currentColor" d="M12 2 2 11v11h7v-8h6v8h7V11L12 2Z"/></svg></a>
 <main class="scholar-information"><h1>Scholar Information</h1>

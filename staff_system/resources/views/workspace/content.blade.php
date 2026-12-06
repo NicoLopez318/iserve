@@ -7,6 +7,9 @@
         'status' => ['Publication status', 'All Statuses', $statuses],
     ];
     $studentPortal = rtrim(config('app.student_portal_url'), '/');
+    $previewTarget = $preview->isNotEmpty()
+        ? App\Support\PortalContent::locationDestination($preview->first()['location'])
+        : '/portal/leadership/dashboard';
 @endphp
 
 <section class="sfu-panel slu-content-library" aria-labelledby="slu-content-title">
@@ -48,7 +51,9 @@
                     <tr>
                         <td><span class="slu-content-item">
                             @if($entry['image'])
-                                <img class="slu-content-thumbnail" src="{{ $entry['image'] }}" alt="" loading="lazy">
+                                <a href="{{ $entry['image'] }}" target="_blank" rel="noopener" aria-label="View attached image for {{ $entry['item']->title }}">
+                                    <img class="slu-content-thumbnail" src="{{ $entry['image'] }}" alt="View attached image" loading="lazy">
+                                </a>
                             @else
                                 <span class="slu-content-thumbnail is-placeholder" aria-hidden="true"></span>
                             @endif
@@ -64,7 +69,10 @@
                             @endif
                         </td>
                         <td><span class="slu-content-status is-{{ $entry['status'] }}">{{ $statuses[$entry['status']] }}</span></td>
-                        <td><button type="button" class="sfu-button" data-dialog="content-{{ $entry['item']->id }}" aria-label="Edit {{ $entry['item']->title }}">Edit</button></td>
+                        <td>
+                            <a class="sfu-button" href="{{ $studentPortal . App\Support\PortalContent::locationDestination($entry['location']) }}" target="_blank" rel="noopener">Open portal</a>
+                            <button type="button" class="sfu-button" data-dialog="content-{{ $entry['item']->id }}" aria-label="Edit {{ $entry['item']->title }}">Edit</button>
+                        </td>
                     </tr>
                 @empty
                     <tr><td colspan="6" class="sfu-empty">No matching portal content.</td></tr>
@@ -80,7 +88,7 @@
 <section class="sfu-panel slu-content-preview" aria-labelledby="slu-content-preview-title">
     <div class="slu-queue-heading">
         <h2 id="slu-content-preview-title"><span class="slu-content-preview-icon" aria-hidden="true"></span>Student Portal Preview</h2>
-        <a href="{{ $studentPortal }}/announcements?unit=leadership" target="_blank" rel="noopener">Open student portal</a>
+        <a href="{{ $studentPortal . $previewTarget }}" target="_blank" rel="noopener">Open student portal</a>
     </div>
     @if($preview->isNotEmpty())
         <div class="slu-content-carousel" data-content-carousel role="group" aria-label="Published content preview">
@@ -92,7 +100,9 @@
                     <article class="slu-content-slide" data-content-slide @unless($loop->first) hidden @endunless
                              aria-label="{{ $loop->iteration }} of {{ $preview->count() }}">
                         @if($entry['image'])
-                            <img src="{{ $entry['image'] }}" alt="" @unless($loop->first) loading="lazy" @endunless>
+                            <a class="slu-content-slide-image-link" href="{{ $entry['image'] }}" target="_blank" rel="noopener" aria-label="View attached image for {{ $entry['item']->title }}">
+                                <img src="{{ $entry['image'] }}" alt="Attached image for {{ $entry['item']->title }}" @unless($loop->first) loading="lazy" @endunless>
+                            </a>
                         @endif
                         <div class="slu-content-slide-copy">
                             <span>{{ $entry['type'] }}</span>
@@ -137,6 +147,11 @@
                 <label class="field">Description<textarea name="body" required maxlength="10000">{{ $a->body }}</textarea></label>
                 <label class="field">Start Date &amp; Time<input type="datetime-local" name="published_at" value="{{ $entry['start']?->format('Y-m-d\TH:i') }}"></label>
                 @include('workspace.content-fields', ['contentMetadata' => $entry['meta']])
+                @if($entry['image'])
+                    <a href="{{ $entry['image'] }}" target="_blank" rel="noopener" class="slu-content-edit-image-link">
+                        <img class="slu-content-edit-image" src="{{ $entry['image'] }}" alt="Current attached image">
+                    </a>
+                @endif
                 <label class="check"><input type="checkbox" name="publish" value="1" @checked($a->published_at)>Publish / Schedule</label>
                 <div class="actions"><button type="submit">Save Changes</button></div>
             </form>

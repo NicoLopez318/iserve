@@ -1,6 +1,7 @@
 <?php
 namespace App\Http\Controllers;
 use App\Models\{ServiceRequest,Organization,Event};
+use App\Support\PortalContent;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\{DB,Storage};
 use Illuminate\Support\Str;
@@ -17,7 +18,13 @@ class RequestController extends Controller {
   if(in_array($kind,['scholarship','leadership','activity','achievement','seminar','clearance']))$this->requireCondition($r->user()->account_type==='student',403);
   if($kind==='clearance'){$configured=json_decode(DB::table('settings')->where('key','staff.clearance-slots')->value('value')??'[]',true);if($configured)config(['portal.fields.clearance.schedule'=>'select:'.implode(',',array_unique(array_column(array_filter($configured,fn($s)=>($s['open']??false)&&$s['date']>today()->format('Y-m-d')),'start')))]);}
   $draft=$kind==='activity'?DB::table('proposal_drafts')->where('user_id',$r->user()->id)->first():null;
-  return view('transactions.form',['kind'=>$kind,'draft'=>$draft,'draftDetails'=>$draft?json_decode($draft->details,true):[],'draftFiles'=>$draft?json_decode($draft->files,true):[],'organizations'=>Organization::visibleInStudentPortal()->get(),'seminars'=>Event::where('type','seminar')->where('status','published')->where('starts_at','>',now())->get()]);
+  $portalContent=collect();
+  if($kind==='achievement'){
+   $portalContent=DB::table('announcements')->where('unit','leadership')->whereNotNull('published_at')->where('published_at','<=',now())->orderByDesc('published_at')->get()
+    ->map(function($item){$item->metadata=PortalContent::metadata($item->id);return $item;})
+    ->filter(fn($item)=>($item->metadata['portal_location']??null)==='Achievement Form'&&PortalContent::active($item,$r->user(),$item->metadata));
+  }
+  return view('transactions.form',['kind'=>$kind,'draft'=>$draft,'draftDetails'=>$draft?json_decode($draft->details,true):[],'draftFiles'=>$draft?json_decode($draft->files,true):[],'organizations'=>Organization::visibleInStudentPortal()->get(),'seminars'=>Event::where('type','seminar')->where('status','published')->where('starts_at','>',now())->get(),'portalContent'=>$portalContent]);
  }
  public function store(Request $r,string $kind){
   if(in_array($kind,['readmission','clearance','seminar']))return app(CvuFlowController::class)->submit($r,$kind);
@@ -115,7 +122,7 @@ class RequestController extends Controller {
   foreach($replaced as $p)Storage::delete($p);
   return redirect('/apply/activity')->with('success','Draft saved. Your proposal has not been submitted for review.');
  }
- public function show(Request $r,ServiceRequest $serviceRequest){$this->access($r,$serviceRequest);if($r->user()->isStaff()&&$serviceRequest->office()==='cvu_head')return redirect()->away(rtrim(env('STAFF_PORTAL_URL','https://goldenrod-turkey-247730.hostingersite.com'),'/').'/workspace/request/'.$serviceRequest->id);$history=DB::table('audit_logs')->leftJoin('users','users.id','=','audit_logs.user_id')->where('audit_logs.subject',$serviceRequest->ticket)->where('audit_logs.action','like','request.%')->orderBy('audit_logs.id')->select('audit_logs.*','users.name as actor_name','users.role as actor_role')->get();return view('transactions.show',['q'=>$serviceRequest,'history'=>$history]);}
+ public function show(Request $r,ServiceRequest $serviceRequest){$this->access($r,$serviceRequest);if($r->user()->isStaff()&&$serviceRequest->office()==='cvu_head')return redirect()->away(rtrim(config('portal.staff_url'),'/').'/workspace/request/'.$serviceRequest->id);$history=DB::table('audit_logs')->leftJoin('users','users.id','=','audit_logs.user_id')->where('audit_logs.subject',$serviceRequest->ticket)->where('audit_logs.action','like','request.%')->orderBy('audit_logs.id')->select('audit_logs.*','users.name as actor_name','users.role as actor_role')->get();return view('transactions.show',['q'=>$serviceRequest,'history'=>$history]);}
  public function cancel(Request $r,ServiceRequest $serviceRequest){
   $this->requireCondition($serviceRequest->user_id===$r->user()->id,403);
   DB::transaction(function()use($r,$serviceRequest){
@@ -135,9 +142,11 @@ class RequestController extends Controller {
   $this->requireCondition($serviceRequest->user_id===$r->user()->id&&$serviceRequest->status==='needs_revision',403);
   $isCompletionReport=!empty($serviceRequest->details['completion_report']);
   $types=$isCompletionReport?'pdf,docx,png,jpg,jpeg':'pdf,png,jpg,jpeg';
-  $rules=['revision'=>'required|string|min:10|max:5000','documents.*'=>'nullable|file|mimes:'.$types.'|max:'.($serviceRequest->kind==='activity'?'10240':'5120')];
+  $removeKeys=array_values(array_unique(array_filter((array)$r->input('remove_documents',[]),fn($key)=>is_string($key)&&$key!=='')));
+  $rules=['revision'=>'required|string|min:10|max:5000','remove_documents'=>'nullable|array','remove_documents.*'=>'string|max:120','documents.*'=>'nullable|file|mimes:'.$types.'|max:'.($serviceRequest->kind==='activity'?'10240':'5120')];
   if($photoKey=config('portal.photo_documents.'.$serviceRequest->kind)){
-   $presence=$serviceRequest->needsRequiredPhoto()?'required':'nullable';
+   $photoRequired=!in_array($serviceRequest->kind.'.'.$photoKey,config('portal.optional_documents'),true);
+   $presence=($serviceRequest->needsRequiredPhoto()||($photoRequired&&in_array($photoKey,$removeKeys,true)))?'required':'nullable';
    $rules['documents.'.$photoKey]=$presence.'|image|mimes:jpg,jpeg,png|max:5120';
    if($serviceRequest->kind==='scholarship'){
     foreach(array_keys($serviceRequest->files??[]) as $key){
@@ -151,7 +160,7 @@ class RequestController extends Controller {
    }
    $evidence=$serviceRequest->files['evidence']??null;
    if(in_array($serviceRequest->details['replacement_reason']??null,config('portal.id_replacement_affidavit_reasons'),true)
-    &&blank(is_array($evidence)?($evidence['path']??null):$evidence))$rules['documents.evidence']='required|file|mimes:pdf,jpg,jpeg,png|max:5120';
+    &&(blank(is_array($evidence)?($evidence['path']??null):$evidence)||in_array('evidence',$removeKeys,true)))$rules['documents.evidence']='required|file|mimes:pdf,jpg,jpeg,png|max:5120';
   }
   $v=$r->validate($rules,['documents.evidence.required'=>'Upload an affidavit of loss for a lost or stolen ID.'],[
    'documents.photo'=>'1×1 ID photo','documents.item_photo'=>'item photo','details.receipt_number'=>'receipt number','details.payment_amount'=>'payment amount',
@@ -159,6 +168,14 @@ class RequestController extends Controller {
   $files=$serviceRequest->files??[];$stored=[];$replaced=[];
   $allowed=$isCompletionReport?['completion_report']:array_unique([...array_keys(config('portal.documents.'.$serviceRequest->kind,[])),...array_keys($files)]);
   foreach(array_keys($r->file('documents',[])) as $key)$this->requireCondition(in_array($key,$allowed,true),422,'Unknown document requirement.');
+  foreach($removeKeys as $key)$this->requireCondition(in_array($key,$allowed,true),422,'Unknown document requirement.');
+  $removed=[];
+  foreach($removeKeys as $key){
+   $file=$files[$key]??null;
+   $path=is_array($file)?($file['path']??null):$file;
+   if(is_string($path)&&$path!=='')$removed[]=$path;
+   unset($files[$key]);
+  }
   try{
   foreach($r->file('documents',[]) as $key=>$f){
    if(isset($files[$key]['path']))$replaced[]=$files[$key]['path'];
@@ -178,7 +195,7 @@ class RequestController extends Controller {
    \App\Support\TransactionEmail::receipt($q, resubmitted:true);
   });
   }catch(\Throwable $e){foreach($stored as $path)Storage::delete($path);throw $e;}
-  foreach($replaced as $path)Storage::delete($path);
+  foreach(array_unique([...$replaced,...$removed]) as $path)Storage::delete($path);
   return back()->with('success','Revision sent for review.');
  }
  public function download(Request $r,ServiceRequest $serviceRequest,string $key){
@@ -187,6 +204,17 @@ class RequestController extends Controller {
   $path=is_array($file)?($file['path']??null):$file;
   $this->requireCondition(is_string($path)&&$path!==''&&Storage::exists($path),404);
   return Storage::download($path,basename(is_array($file)?($file['name']??$path):$path));
+ }
+ public function studentImagePreview(Request $r,ServiceRequest $serviceRequest,string $key){
+  $this->requireCondition($serviceRequest->user_id===$r->user()->id,403);
+  $file=$serviceRequest->files[$key]??null;
+  $path=is_array($file)?($file['path']??null):$file;
+  $this->requireCondition(is_string($path)&&$path!==''&&Storage::exists($path),404);
+  $mime=Storage::mimeType($path);
+  $this->requireCondition(in_array($mime,['image/jpeg','image/png'],true),404);
+  return Storage::response($path,is_array($file)?($file['name']??basename($path)):basename($path),[
+   'Content-Type'=>$mime,'Cache-Control'=>'private, no-store','X-Content-Type-Options'=>'nosniff',
+  ]);
  }
  private function access(Request $r,ServiceRequest $q){$this->requireCondition($q->user_id===$r->user()->id||($r->user()->isStaff()&&(in_array($r->user()->role,['admin','assistant'])||$q->office()===$r->user()->role)),403);}
 }

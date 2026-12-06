@@ -7,7 +7,7 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Notifications\Events\NotificationSending;
 use Illuminate\Support\Facades\{Storage,Mail,Hash,Notification};
 use Symfony\Component\Mailer\Exception\TransportException;
-use App\Models\{User,ServiceRequest,Assignment,Attendance,Journal,Event,Organization,Point};
+use App\Models\{User,ServiceRequest,Assignment,Attendance,Journal,Event,Organization,Point,Post};
 class WorkflowTest extends TestCase {
  use RefreshDatabase;
  private function image():UploadedFile{return UploadedFile::fake()->createWithContent('photo.png',base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lGQAAAAASUVORK5CYII='));}
@@ -201,7 +201,25 @@ class WorkflowTest extends TestCase {
    ->assertRedirect('/profile/setup')->assertSessionHasErrors('other_course');
   $this->post('/profile',$profile+['course'=>'__other__','other_course'=>'BS Mathematics','enrollment_form'=>$enrollment])
    ->assertRedirect('/home')->assertSessionHasNoErrors();
-  $this->assertSame('BS Mathematics',$student->fresh()->course);
+  $this->assertSame('BS MATHEMATICS',$student->fresh()->course);
+ }
+ public function test_student_profile_saves_ordered_name_parts():void
+ {
+  Storage::fake('local');$student=$this->user(extra:['name'=>'newstudent','username'=>'newstudent']);$enrollment=UploadedFile::fake()->create('enrollment.pdf',10,'application/pdf');
+  $this->actingAs($student)->get('/profile/setup')->assertOk()->assertSee('name="last_name" value=""',false)->assertSee('name="first_name" value=""',false)->assertDontSee('value="newstudent"',false);
+  $this->actingAs($student)->post('/profile',[
+   'last_name'=>'Santos','first_name'=>'Juan','middle_initial'=>'d','suffix'=>'Jr.','account_type'=>'student',
+   'student_id'=>$student->student_id,'course'=>'BSIT','year_level'=>'3rd Year','enrollment_form'=>$enrollment,
+  ])->assertRedirect('/home')->assertSessionHasNoErrors();
+  $saved=$student->fresh();
+  $this->assertSame('SANTOS, JUAN D. JR.',$saved->name);
+  $this->assertSame(['last_name'=>'SANTOS','first_name'=>'JUAN','middle_initial'=>'D','suffix'=>'JR.'],$saved->preferences['name_parts']);
+ }
+ public function test_student_my_profile_hides_organization_and_position():void
+ {
+  $org=Organization::create(['name'=>'Hidden Profile Organization']);
+  $student=$this->user(extra:['organization_id'=>$org->id,'position'=>'President']);
+  $this->actingAs($student)->get('/profile')->assertOk()->assertDontSee('>Organization<',false)->assertDontSee('>Position<',false);
  }
  public function test_student_profile_requires_and_stores_enrollment_form():void
  {
@@ -256,6 +274,68 @@ class WorkflowTest extends TestCase {
   $this->actingAs($president)->postJson('/organization/moderators',['moderators'=>[$outsider->id]])->assertStatus(422);
   $this->post('/organization/moderators',['moderators'=>[$member->id]])->assertRedirect();$this->assertSame([$member->id],$org->fresh()->moderators);
   $this->get('/portal/leadership/propose')->assertOk()->assertDontSee('Edit Moderators');
+ }
+
+ public function test_organization_president_can_edit_the_banner_profile_and_bio():void
+ {
+  $org=Organization::create(['name'=>'Original Organization','description'=>'Original organization bio.']);
+  $president=$this->user('student',['organization_id'=>$org->id,'position'=>'President']);
+  $member=$this->user('student',['organization_id'=>$org->id,'position'=>'Member']);
+  $page='/portal/leadership/organization';
+  $this->actingAs($president)->get($page)->assertOk()->assertSee('Edit Details')->assertSee('Original organization bio.');
+  $payload=['name'=>'Updated Organization','description'=>'Updated organization bio for student leaders.'];
+  $this->actingAs($member)->patch('/organization/profile',$payload)->assertForbidden();
+  $this->actingAs($president)->from($page)->patch('/organization/profile',$payload)
+   ->assertRedirect($page)->assertSessionHasNoErrors();
+  $this->assertDatabaseHas('organizations',['id'=>$org->id,'name'=>'Updated Organization','description'=>'Updated organization bio for student leaders.']);
+  $this->get($page)->assertSee('Updated Organization')->assertSee('Updated organization bio for student leaders.');
+ }
+
+ public function test_organization_members_can_share_and_view_an_image_update():void
+ {
+  Storage::fake('local');
+  $org=Organization::create(['name'=>'Feed Organization']);
+  $member=$this->user('student',['organization_id'=>$org->id,'position'=>'Member']);
+  $outsider=$this->user('student');
+  $this->actingAs($member)->post('/posts',[
+   'body'=>'Our organization completed a campus activity today.',
+   'image'=>$this->image(),
+  ])->assertRedirect()->assertSessionHasNoErrors();
+  $post=Post::sole();
+  $this->assertNotNull($post->image);
+  Storage::assertExists($post->image);
+  $this->get('/portal/leadership/organization')->assertOk()->assertSee('organization-feed-image')->assertSee(route('posts.image',$post),false);
+  $this->actingAs($member)->get(route('posts.image',$post))->assertOk();
+  $this->actingAs($outsider)->get(route('posts.image',$post))->assertForbidden();
+  $this->actingAs($member)->post('/posts',['body'=>'Invalid image'])->assertRedirect()->assertSessionHasNoErrors();
+  $this->assertSame(2,Post::count());
+ }
+
+ public function test_approved_member_achievements_appear_in_the_organization_feed():void
+ {
+  $org=Organization::create(['name'=>'Achievement Feed Organization']);
+  $member=$this->user('student',['organization_id'=>$org->id,'position'=>'Member']);
+  ServiceRequest::create([
+   'user_id'=>$member->id,'kind'=>'achievement','ticket'=>'ACH-FEED-APPROVED',
+   'status'=>'approved','details'=>['title'=>'Community Leadership Award','description'=>'Recognized for leading the community outreach activity.'],
+  ]);
+  ServiceRequest::create([
+   'user_id'=>$member->id,'kind'=>'achievement','ticket'=>'ACH-FEED-PENDING',
+   'status'=>'pending','details'=>['title'=>'Pending Achievement','description'=>'This should remain private until approved.'],
+  ]);
+  $this->actingAs($member)->get('/portal/leadership/organization')->assertOk()
+   ->assertSeeText('Member Achievements')->assertSeeText('Community Leadership Award')
+   ->assertSeeText('Recognized for leading the community outreach activity.')
+   ->assertDontSeeText('Pending Achievement')->assertDontSeeText('This should remain private until approved.');
+ }
+
+ public function test_slu_profile_does_not_show_scholarship_detail():void
+ {
+  $student=$this->user('student',['organization_id'=>Organization::create(['name'=>'Profile Organization'])->id]);
+  $this->actingAs($student)->get('/portal/leadership/profile')->assertOk()->assertDontSeeText('Scholarship');
+  $sfu=$this->user('sfu_head');
+  $this->actingAs($sfu)->get('/portal/scholar/profile')->assertOk()->assertSeeText('Scholarship');
+  $this->get('/portal/scholar/dashboard')->assertOk()->assertDontSeeText('Scholarship Applications')->assertDontSee('/apply/scholarship');
  }
 
  public function test_student_submits_an_after_event_report_from_the_approved_proposal():void

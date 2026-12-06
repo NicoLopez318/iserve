@@ -10,3 +10,5 @@
 .achievement-medal{position:relative;overflow:hidden;display:block;width:53.701px;height:57.46px;flex-shrink:0}.achievement-medal img{position:absolute;height:1274.41%;left:-289.95%;top:-1044.77%;width:2046.8%;max-width:none}
 
 .badge.unit_approved{background:#203a58;color:#a0d4ff}.badge.awaiting_admin{background:#473718;color:#ffd87d}
+/* Keep native dropdown choices readable across desktop and mobile forms. */
+select,select option{font-size:16px!important;line-height:1.35}

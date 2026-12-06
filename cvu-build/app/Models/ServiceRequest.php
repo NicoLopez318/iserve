@@ -19,6 +19,11 @@ class ServiceRequest extends Model {
   $path=is_array($file)?($file['path']??null):$file;
   return blank($path)||!Storage::exists($path)||!in_array(Storage::mimeType($path),['image/jpeg','image/png'],true);
  }
+ public function attachmentPath(string $key):?string {
+  $file=$this->files[$key]??null;
+  $path=is_array($file)?($file['path']??null):$file;
+  return is_string($path)&&trim($path)!==''?$path:null;
+ }
  public static function kinds():array{return ['scholarship'=>'Scholarship Application','leadership'=>'Leadership Application','complaint'=>'Complaints','lost'=>'Lost Item','found'=>'Found Item','readmission'=>'Readmission','id-replacement'=>'ID Replacement','clearance'=>'Clearance Appointment','seminar'=>'Seminars','activity'=>'Organization Activity Proposal','achievement'=>'Submit Achievement'];}
  public function office():string{return in_array($this->kind,['scholarship'])?'sfu_head':(in_array($this->kind,['leadership','activity','achievement'])?'slu_head':'cvu_head');}
  public function reviewActions(User $actor):array{

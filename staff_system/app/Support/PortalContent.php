@@ -26,10 +26,13 @@ class PortalContent {
    };
    $type=$meta['content_type']??'Announcement Banner';
    $location=$meta['portal_location']??'Student Dashboard';
-   $image=!empty($meta['image']['path'])?url('/content-image/'.$item->id):null;
+   // Keep the preview URL relative so it always stays on the staff host. This
+   // avoids stale APP_URL values pointing the Unit Head to the wrong portal.
+   $image=!empty($meta['image']['path'])?'/content-image/'.$item->id:null;
    return compact('item','meta','start','end','status','type','location','image');
   });
  }
  public static function active($item,$user=null):bool{$meta=self::metadata($item->id);if(!empty($meta['ends_at'])&&\Carbon\Carbon::parse($meta['ends_at'])->isPast())return false;if(($meta['audience']??'All Students')==='All Student Leaders'&&(!$user||!$user->organization_id))return false;return true;}
  public static function destination(?string $key):?string{return ['events'=>'/portal/leadership/events','organizations'=>'/portal/leadership/organization','proposals'=>'/apply/activity','achievements'=>'/apply/achievement'][$key??'']??null;}
+ public static function locationDestination(?string $location):string{return match($location){'Event & Activities'=>'/portal/leadership/events','Achievement Form'=>'/apply/achievement',default=>'/portal/leadership/dashboard'};}
 }

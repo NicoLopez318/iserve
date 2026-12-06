@@ -11,13 +11,17 @@ document.querySelectorAll('form[enctype="multipart/form-data"]').forEach(form =>
     const list = document.createElement('ul');
     notice.append(heading, list);
     form.prepend(notice);
-    let attempted = false;
 
     const fieldName = input => input.dataset.uploadLabel
         || input.labels[0]?.textContent.trim().replace(/\s+/g, ' ')
         || 'Attachment';
 
     function validationMessage(input) {
+        // File inputs can be cleared after a valid selection. Keep the
+        // required check here as well as in the HTML attribute so dynamic
+        // forms (for example the scholarship multi-upload form) cannot be
+        // submitted with an empty required picture field.
+        if (input.required && !input.files.length) return 'This upload is required.';
         const limit = Number(input.dataset.maxMb || 5);
         const maxFiles = Number(input.dataset.maxFiles);
         if (maxFiles && input.files.length > maxFiles) return `Select up to ${maxFiles} files.`;
@@ -48,7 +52,7 @@ document.querySelectorAll('form[enctype="multipart/form-data"]').forEach(form =>
 
     function updateNotice() {
         const issues = uploads.filter(input => !input.disabled).flatMap(input => {
-            if (attempted && input.validity.valueMissing) return [`Upload ${fieldName(input)}.`];
+            if (input.required && !input.files.length) return [`Upload ${fieldName(input)}.`];
             if (input.validity.customError) return [`${fieldName(input)}. ${input.validationMessage}`];
             return [];
         });
@@ -68,11 +72,17 @@ document.querySelectorAll('form[enctype="multipart/form-data"]').forEach(form =>
     });
     form.addEventListener('invalid', event => {
         if (!uploads.includes(event.target)) return;
-        attempted = true;
+        event.target.setCustomValidity(validationMessage(event.target));
         updateNotice();
     }, true);
     form.addEventListener('submit', event => {
-        if (totalSizeMessage()) {
+        let blocked = false;
+        uploads.filter(input => !input.disabled).forEach(input => {
+            const message = validationMessage(input);
+            input.setCustomValidity(message);
+            if (message) blocked = true;
+        });
+        if (blocked || totalSizeMessage()) {
             event.preventDefault();
             updateNotice();
         }

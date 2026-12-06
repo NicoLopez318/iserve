@@ -5,6 +5,16 @@ document.addEventListener('DOMContentLoaded', () => {
     const title = document.querySelector('[data-leadership-title]');
     const uploads = [...panels[1].querySelectorAll('input[type="file"]')];
 
+    form.querySelectorAll('input[data-uppercase], textarea[data-uppercase]').forEach(input => {
+        const normalize = () => {
+            const start = input.selectionStart;
+            input.value = input.value.toUpperCase();
+            if (start !== null && document.activeElement === input) input.setSelectionRange(start, start);
+        };
+        input.addEventListener('input', normalize);
+        normalize();
+    });
+
     uploads.forEach(input => {
         input.addEventListener('change', () => {
             const file = input.files[0];

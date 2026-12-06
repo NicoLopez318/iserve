@@ -15,7 +15,7 @@
         @csrf
         <input type="hidden" name="action" value="reflection">
         <input type="hidden" name="reflection_event" value="{{ $event->id }}">
-        <label>Event task · Reflection<textarea name="reflection" minlength="30" maxlength="5000" rows="3" required>{{ (int) old('reflection_event') === $event->id ? old('reflection') : $a->reflection }}</textarea></label>
+        <label><span>Event task · Reflection <x-required-mark /></span><textarea name="reflection" minlength="30" maxlength="5000" rows="3" required>{{ (int) old('reflection_event') === $event->id ? old('reflection') : $a->reflection }}</textarea></label>
         <button class="btn orange">{{ $a->status === 'rejected' ? 'Resubmit Reflection' : 'Submit Reflection' }}</button>
     </form>
 @elseif($a->reflection)

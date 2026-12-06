@@ -28,7 +28,10 @@
                 <button type="button" class="btn {{ $action === 'in' ? 'green' : 'red' }}" disabled>{{ $label }}</button>
                 <p class="muted">{{ $reason }}</p>
             @else
-                <form action="/community/clock" method="post" enctype="multipart/form-data" data-attendance-location>
+                <form action="/community/clock" method="post" enctype="multipart/form-data" data-attendance-location data-watermark-submit
+                      data-watermark-title="{{ $label }} - Community Service"
+                      data-watermark-name="{{ auth()->user()->name }}"
+                      data-watermark-student-id="{{ auth()->user()->student_id }}">
                     @csrf
                     <input type="hidden" name="assignment_id" value="{{ $assignment->id }}">
                     <input type="hidden" name="action" value="{{ $action }}">

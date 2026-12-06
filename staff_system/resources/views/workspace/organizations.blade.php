@@ -1,7 +1,14 @@
+@php
+    $canManageOrganizations = auth()->user()->role === 'slu_head';
+@endphp
 <section class="sfu-panel slu-org-directory" aria-labelledby="slu-org-title">
     <div class="slu-queue-heading slu-org-heading">
         <h2 id="slu-org-title"><span class="slu-org-heading-icon" aria-hidden="true"></span>{{ $membershipTab ? 'Membership Application' : 'Organization Directory' }}</h2>
-        <button class="sfu-button" type="button" data-dialog="create-organization">Add Organization</button>
+        @if($canManageOrganizations)
+            <button class="sfu-button" type="button" data-dialog="create-organization">Add Organization</button>
+        @else
+            <span class="muted">Read-only view</span>
+        @endif
     </div>
 
     <nav class="slu-org-tabs" aria-label="Organization views">
@@ -39,7 +46,8 @@
                     <th scope="col">Members</th><th scope="col">Points</th><th scope="col">Status</th><th scope="col">Action</th>
                 </tr></thead>
                 <tbody>
-                    @forelse($orgDirectory['rows'] as $entry)
+                    @if($orgDirectory['rows']->isNotEmpty())
+                    @foreach($orgDirectory['rows'] as $entry)
                         @php
                             $organization = $entry['organization'];
                             $initials = str($entry['acronym'] ?: $organization->name)->substr(0, 2)->upper();
@@ -49,16 +57,27 @@
                             <td>{{ $entry['college'] ?: '—' }}</td><td>{{ $entry['adviser'] ?: '—' }}</td>
                             <td>{{ $organization->members_count }}</td><td>{{ number_format($entry['points']) }}</td>
                             <td><span class="slu-org-status is-{{ $entry['status'] }}">{{ $orgDirectory['statuses'][$entry['status']] }}</span></td>
-                            <td><button class="sfu-button" type="button" data-dialog="organization-{{ $organization->id }}" aria-label="Manage {{ $organization->name }}">Manage</button></td>
+                            <td>
+                                @if($canManageOrganizations)
+                                    <button class="sfu-button" type="button" data-dialog="organization-{{ $organization->id }}" aria-label="Manage {{ $organization->name }}">Manage</button>
+                                @else
+                                    <span class="muted">View only</span>
+                                @endif
+                            </td>
                         </tr>
-                    @empty
+                    @endforeach
+                    @else
                         <tr><td colspan="7" class="sfu-empty">No organizations found.</td></tr>
-                    @endforelse
+                    @endif
                 </tbody>
             </table>
         </div>
-        @include('workspace.organization-dialogs')
+        @if($canManageOrganizations)
+            @include('workspace.organization-dialogs')
+        @endif
     @endif
 </section>
 
-@include('workspace.drafts',['draftKind'=>'organization'])
+@if($canManageOrganizations)
+    @include('workspace.drafts',['draftKind'=>'organization'])
+@endif

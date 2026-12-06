@@ -8,5 +8,5 @@ Route::middleware('auth')->group(function(){
  Route::get('/cvu/seminars/{event}/material',[Cvu::class,'seminarMaterial'])->name('cvu.seminars.material');
  Route::get('/community-link',[Cvu::class,'community']);
  Route::post('/community/confirm',[Cvu::class,'confirmStudent'])->middleware('throttle:5,1');
- Route::get('/cvu/head/{path?}',function(\Illuminate\Http\Request $r,string $path=''){abort_unless($r->user()->isStaff(),403);$section=explode('/',$path)[0];$page=match($section){'seminar'=>'seminars','readmission','clearance','community'=>$section,default=>'dashboard'};return redirect()->away(rtrim(env('STAFF_PORTAL_URL','https://goldenrod-turkey-247730.hostingersite.com'),'/').'/workspace/'.$page);})->where('path','.*');
+ Route::get('/cvu/head/{path?}',function(\Illuminate\Http\Request $r,string $path=''){abort_unless($r->user()->isStaff(),403);$section=explode('/',$path)[0];$page=match($section){'seminar'=>'seminars','readmission','clearance','community'=>$section,default=>'dashboard'};return redirect()->away(rtrim(config('portal.staff_url'),'/').'/workspace/'.$page);})->where('path','.*');
 });

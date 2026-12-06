@@ -24,10 +24,23 @@ class MobileCvuController extends Controller
         $user = $request->user();
         abort_unless($user->account_type === 'student' && !$user->isStaff(), 403);
         $confirmed = (bool) $user->values_verified_at;
-        $records = $confirmed ? $user->assignments()
-            ->whereIn('status', ['active', 'completed'])
-            ->with(['attendances' => fn ($query) => $query->where('user_id', $user->id)->latest('time_in'), 'journals', 'feedbackEntries'])
-            ->latest('id')->get()->map(fn (Assignment $assignment) => $this->record($assignment)) : [];
+        if ($confirmed) {
+            $allRecords = $user->assignments()
+                ->whereIn('status', ['active', 'completed'])
+                ->with(['attendances' => fn ($query) => $query->where('user_id', $user->id)->latest('time_in'), 'journals', 'feedbackEntries'])
+                ->orderBy('created_at')->orderBy('id')->get();
+            $firstActive = $allRecords->firstWhere('status', 'active');
+            // Do not expose later active violations to the mobile client while
+            // an earlier active violation still needs to be completed.
+            $records = $allRecords
+                ->filter(fn (Assignment $assignment) => !$firstActive
+                    || $assignment->status !== 'active'
+                    || $assignment->id === $firstActive->id)
+                ->map(fn (Assignment $assignment) => $this->record($assignment))
+                ->values();
+        } else {
+            $records = [];
+        }
 
         return response()->json([
             'name' => $user->name,

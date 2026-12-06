@@ -13,11 +13,12 @@
         @elseif($canSubmit)
             <form method="post" action="{{ route('activity.completion.store', $proposal) }}" enctype="multipart/form-data">
                 @csrf
-                <label>Report summary<textarea name="summary" rows="5" required minlength="30" maxlength="5000">{{ old('summary') }}</textarea></label>
-                <label>After-event report file <small>(PDF, DOCX, PNG, or JPG, up to 10 MB)</small>
+                <x-required-note />
+                <label><span>Report summary <x-required-mark /></span><textarea name="summary" rows="5" required minlength="30" maxlength="5000">{{ old('summary') }}</textarea></label>
+                <label><span>After-event report file <x-required-mark /></span> <small>(PDF, DOCX, PNG, or JPG, up to 10 MB)</small>
                     <input type="file" name="report" accept=".pdf,.docx,.png,.jpg,.jpeg" data-max-mb="10" required>
                 </label>
-                <label class="check"><input type="checkbox" name="declaration" value="1" @checked(old('declaration')) required>I confirm that the report is accurate.</label>
+                <label class="check"><input type="checkbox" name="declaration" value="1" @checked(old('declaration')) required><span>I confirm that the report is accurate. <x-required-mark /></span></label>
                 <button class="btn orange full">Submit after-event report</button>
             </form>
         @elseif(!$event)

@@ -87,7 +87,18 @@ class StaffPortalTest extends TestCase {
   $this->actingAs($this->actor('admin'));
   $this->get('/requests/'.$proposal->id.'/files/pre_matrix/view')->assertOk()->assertHeader('Content-Type','application/pdf');
   $this->get('/requests/'.$report->id.'/files/completion_report/view')->assertOk()->assertHeader('Content-Type','application/pdf');
- }
+  }
+ public function test_staff_organization_directory_url_is_available_without_granting_edit_actions():void
+ {
+  foreach(['admin','assistant','sfu_head','cvu_head','slu_head'] as $role){
+   $response=$this->actingAs($this->actor($role))->get('/workspace/organizations')->assertOk();
+   if($role==='slu_head'){
+    $response->assertSee('Add Organization');
+   }else{
+    $response->assertSee('Read-only view')->assertDontSee('Add Organization');
+   }
+  }
+  }
 
  public function test_staff_can_preview_docx_text_and_download_the_original():void
  {
@@ -367,6 +378,21 @@ class StaffPortalTest extends TestCase {
   $this->assertFalse(json_decode($metadata,true)['portal_visible']);
   $this->get($page)->assertOk()->assertSee('Staff-Only Society');
  }
+ public function test_slu_can_create_an_organization_without_an_initial_student_leader():void
+ {
+  $head=$this->actor('slu_head');
+  $page='/workspace/organizations';
+  $details=[
+   'name'=>'Leaderless Starter Society','acronym'=>'LSS','college'=>'Computing','type'=>'Academic',
+   'adviser'=>'Test Adviser','portal_visible'=>'1',
+  ];
+
+   $this->actingAs($head)->from($page)->post($page,$details)->assertRedirect($page)->assertSessionHasNoErrors();
+  $organization=\App\Models\Organization::where('name',$details['name'])->sole();
+  $this->assertSame(0,$organization->members()->count());
+  $this->assertDatabaseHas('settings',['key'=>'staff.organization.'.$organization->id]);
+  $this->get($page)->assertOk()->assertSeeText($details['name'])->assertSeeText('0 Members');
+ }
 
  public function test_cvu_dashboard_shows_only_actionable_unit_requests_and_opens_the_review():void
  {
@@ -452,6 +478,8 @@ class StaffPortalTest extends TestCase {
 
  public function test_readmission_workspace_renders_live_summary_and_filters_the_new_queue():void
  {
+  Storage::fake('local');
+  Storage::put('requests/readmission-photo.png',base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lGQAAAAASUVORK5CYII='));
   $head=$this->actor('cvu_head');
   $student=$this->actor('student');
   $create=fn($ticket,$status,$details=[])=>ServiceRequest::create([
@@ -462,6 +490,7 @@ class StaffPortalTest extends TestCase {
   $scheduled=$create('RA-SCHEDULED','in_review',[
    'interview_at'=>now()->addDay()->toDateTimeString(),'subject_code'=>'BIO101','applicant'=>['name'=>'Applicant at Submission'],
   ]);
+  $scheduled->update(['files'=>['evidence'=>['path'=>'requests/readmission-photo.png','name'=>'readmission-photo.png']]]);
   $create('RA-INFO','needs_revision');
   $create('RA-APPROVED','approved',['interview_at'=>now()->subDay()->toDateTimeString()]);
   $create('RA-ARCHIVED','approved',['archived'=>true]);
@@ -471,7 +500,10 @@ class StaffPortalTest extends TestCase {
    ->assertSee('Re-Admission Request')->assertSee('1 archived')->assertSee('BIO101')->assertDontSee('RA-ARCHIVED');
   $this->assertSame([1,1,1,1],array_column($response->viewData('design')['cards'],'value'));
   $this->get($page.'?status=interview_scheduled&search=BIO101&review='.$scheduled->id)->assertOk()
-   ->assertSee('id="transaction-review"',false)->assertSee('RA-SCHEDULED')->assertDontSee('RA-REVIEW');
+   ->assertSee('id="transaction-review"',false)->assertSee('RA-SCHEDULED')->assertSeeHtml('class="cvu-evidence-image"')
+   ->assertSeeHtml('alt="Preview readmission-photo.png"')->assertDontSee('RA-REVIEW');
+  $this->get(route('staff.requests.attachment-view',['serviceRequest'=>$scheduled,'key'=>'evidence']))
+   ->assertOk()->assertHeader('Content-Type','image/png');
   $this->get($page.'?status=in_review')->assertOk()->assertSee('RA-REVIEW')->assertDontSee('RA-SCHEDULED');
   $this->get($page.'?search=Applicant+at+Submission')->assertOk()->assertSee('RA-SCHEDULED')->assertDontSee('RA-NEW');
   $this->get($page.'?archive=1')->assertOk()->assertSee('Archived Re-Admission Requests')
@@ -578,19 +610,24 @@ class StaffPortalTest extends TestCase {
 
  public function test_cvu_lost_and_found_drawer_uses_the_existing_review_actions():void
  {
+  Storage::fake('local');
+  Storage::put('requests/wallet.png',base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lGQAAAAASUVORK5CYII='));
   $student=$this->actor('student');
   $head=$this->actor('cvu_head');
   $report=ServiceRequest::create([
    'user_id'=>$student->id,'ticket'=>'LF-DETAILS','kind'=>'lost','status'=>'pending',
    'details'=>['item_name'=>'Black Wallet','description'=>str_repeat('Identifying details. ',8),'location'=>'Library'],
-   'files'=>['item_photo'=>['path'=>'requests/wallet.jpg','name'=>'wallet.jpg']],
+   'files'=>['item_photo'=>['path'=>'requests/wallet.png','name'=>'wallet.png']],
   ]);
   $page='/workspace/lost-found?review='.$report->id;
   $submit='/workspace/request/'.$report->id.'/note';
   $remarks='Student confirmed the identifying details.';
   $this->actingAs($head)->get($page)->assertOk()->assertSee('Selected Item Details')
-   ->assertSee('Black Wallet')->assertSee('wallet.jpg')->assertSee('Show more')
-   ->assertSee('Validate Claim')->assertSee('More Report Details');
+   ->assertSee('Black Wallet')->assertSee('wallet.png')->assertSee('Show more')
+   ->assertSeeHtml('class="cvu-evidence-image"')->assertSeeHtml('alt="Preview wallet.png"');
+  $this->get(route('staff.requests.attachment-view',['serviceRequest'=>$report,'key'=>'item_photo']))
+   ->assertOk()->assertHeader('Content-Type','image/png');
+  $this->actingAs($head)->get($page)->assertSee('Validate Claim')->assertSee('More Report Details');
   $this->from($page)->post($submit,['lost_found_action'=>'save','review_note'=>$remarks])
    ->assertRedirect($page)->assertSessionHasNoErrors();
   $this->assertSame('in_review',$report->fresh()->status);
@@ -622,7 +659,7 @@ class StaffPortalTest extends TestCase {
   $sfu=$this->actor('sfu_head');
   $this->post('/login',['login'=>$sfu->email,'password'=>'TestingPassword123!'])->assertRedirect('/staff');
   $this->assertAuthenticatedAs($sfu);
-  $this->get('/workspace/organizations')->assertNotFound();
+  $this->get('/workspace/organizations')->assertOk()->assertSee('Read-only view');
   $this->actingAs($student)->get('/workspace')->assertForbidden();
  }
  public function test_all_units_submit_and_revision_preserves_snapshot_history():void{$assistant=$this->actor('assistant');$admin=$this->actor('admin');foreach(['cvu_head','slu_head','sfu_head'] as $role){$head=$this->actor($role);$this->actingAs($head)->post('/workspace/reports',['title'=>'Monthly unit report','academic_year'=>'2026-2027','semester'=>'1st Semester','summary'=>str_repeat('Verified unit report. ',3),'date_from'=>'2026-09-01','date_to'=>'2026-09-30'])->assertRedirect();$report=Report::latest('id')->first();$this->assertSame('pending',$report->status);$this->actingAs($admin)->post('/workspace/report/'.$report->id,['status'=>'approved','review_note'=>'Reviewed all source records','check_content'=>1,'check_files'=>1,'check_source'=>1])->assertStatus(422);$this->actingAs($assistant)->post('/workspace/report/'.$report->id,['status'=>'needs_revision','review_note'=>'Please correct the attendance totals'])->assertRedirect()->assertSessionHasNoErrors();$this->actingAs($head)->post('/workspace/report/'.$report->id,['status'=>'pending','summary'=>str_repeat('Corrected unit report. ',3)])->assertRedirect()->assertSessionHasNoErrors();$this->assertCount(1,$report->fresh()->snapshot['versions']);$this->actingAs($assistant)->post('/workspace/report/'.$report->id,['status'=>'awaiting_admin','review_note'=>'Source records and attachments verified','check_content'=>1,'check_files'=>1,'check_source'=>1])->assertRedirect();$this->actingAs($admin)->post('/workspace/report/'.$report->id,['status'=>'assistant_revision','review_note'=>'Assistant clarification is required'])->assertRedirect();$this->actingAs($head)->post('/workspace/report/'.$report->id,['status'=>'pending','summary'=>str_repeat('Forbidden owner revision. ',3)])->assertStatus(422);$this->actingAs($assistant)->post('/workspace/report/'.$report->id,['status'=>'awaiting_admin','review_note'=>'Clarification added and source confirmed','check_content'=>1,'check_files'=>1,'check_source'=>1])->assertRedirect();$this->actingAs($admin)->post('/workspace/report/'.$report->id,['status'=>'approved','review_note'=>'Final report review complete','check_content'=>1,'check_files'=>1,'check_source'=>1])->assertRedirect();$this->assertSame('approved',$report->fresh()->status);$this->get('/workspace/report/'.$report->id)->assertOk();$this->get('/workspace/report/'.$report->id.'/receipt')->assertOk();}}

@@ -16,6 +16,29 @@ document.addEventListener('DOMContentLoaded',()=>{
   select.addEventListener('change', updateOtherCourse);
   updateOtherCourse();
  }
+ document.querySelectorAll('input[data-uppercase],textarea[data-uppercase]').forEach(input=>{
+  const normalize=()=>{
+   const start=input.selectionStart;
+   input.value=input.value.toUpperCase();
+   if(start!==null&&document.activeElement===input)input.setSelectionRange(start,start);
+  };
+  input.addEventListener('input',normalize);
+  normalize();
+ });
+ document.querySelectorAll('[data-post-image-input]').forEach(input=>{
+  const preview=input.closest('form')?.querySelector('[data-post-image-preview]');
+  if(!preview)return;
+  input.addEventListener('change',()=>{
+   preview.replaceChildren();
+   const file=input.files?.[0];
+   if(!file){preview.hidden=true;return;}
+   const image=new Image();
+   image.alt='Selected update image preview';
+   image.src=URL.createObjectURL(file);
+   image.onload=()=>URL.revokeObjectURL(image.src);
+   preview.append(image);preview.hidden=false;
+  });
+ });
  document.querySelectorAll('[data-tab]').forEach(b=>b.addEventListener('click',()=>{document.querySelectorAll('[data-tab]').forEach(x=>x.classList.toggle('active',x===b));document.querySelectorAll('[data-tab-panel]').forEach(x=>x.hidden=x.dataset.tabPanel!==b.dataset.tab);}));
  document.querySelectorAll('form[data-confirm]').forEach(f=>f.addEventListener('submit',e=>{if(!confirm(f.dataset.confirm))e.preventDefault();}));
  document.querySelectorAll('form').forEach(form => form.addEventListener('submit', event => {
@@ -102,8 +125,31 @@ document.addEventListener('DOMContentLoaded', () => {
      form.elements.longitude.value = coords.longitude;
      form.elements.location_accuracy.value = coords.accuracy;
      showStatus('Location received. Saving attendance…');
-     locationReady = true;
-     form.requestSubmit(button);
+     locating = true;
+     update();
+     (async () => {
+      try {
+       if (typeof window.iServeWatermarkPhoto === 'function') {
+        await window.iServeWatermarkPhoto(photo, {
+         title: form.dataset.watermarkTitle || 'ATTENDANCE',
+         name: form.dataset.watermarkName,
+         studentId: form.dataset.watermarkStudentId,
+         latitude: coords.latitude,
+         longitude: coords.longitude,
+         accuracy: coords.accuracy,
+        });
+       }
+       showStatus('Location received. Saving attendance...');
+       locating = false;
+       update();
+       locationReady = true;
+       form.requestSubmit(button);
+      } catch {
+       locating = false;
+       update();
+       showStatus('The attendance watermark could not be applied. Choose or capture the photo again.');
+      }
+     })();
     }, error => {
      locating = false;
      update();

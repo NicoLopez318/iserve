@@ -18,6 +18,7 @@
     <link rel="stylesheet" href="{{ asset('app.css') }}">
     <link rel="stylesheet" href="{{ asset('responsive.css') }}?v=20261112">
     <link rel="stylesheet" href="{{ asset('public-site.css') }}?v=4">
+    <link rel="stylesheet" href="{{ asset('dropdown-readability.css') }}?v=20261207">
     <script src="{{ asset('landing.js') }}?v=2" defer></script>
 </head>
 <body class="public-site">
@@ -36,6 +37,9 @@
         </nav>
         <div class="account-actions">
             @auth
+                @if(auth()->user()->account_type === 'student' && !auth()->user()->isStaff())
+                    <a class="portal-button" href="/submissions">All submissions</a>
+                @endif
                 <a class="portal-button" href="{{ url('/notifications') }}">Notifications</a>
                 <a class="portal-button" href="{{ route('account.profile') }}">
                     <span class="account-icon" aria-hidden="true"></span>Profile
@@ -49,6 +53,9 @@
     <main>
         <section id="home" class="landing-section" aria-label="Home">
             @include('public.sections.home')
+            @auth
+                @include('portal.submission-reminders')
+            @endauth
         </section>
         <section id="services" class="landing-section page-width" aria-labelledby="choose-unit">
             @include('public.sections.services')

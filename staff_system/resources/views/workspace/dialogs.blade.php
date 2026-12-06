@@ -11,7 +11,7 @@
 @if(($page ?? '') === 'organizations')@include('workspace.slu-add-organization')@endif
 @if(($page ?? '') === 'points')@include('workspace.slu-scoring-rules')@endif
 <dialog id="portal-content"><button class="close-dialog" data-close aria-label="Close">×</button><form class="panel" method="post" action="/workspace/content" enctype="multipart/form-data">@csrf<h2>Announcement Banner</h2><label class="field">Title<input name="title" required maxlength="180"></label><label class="field">Description<textarea name="body" required maxlength="10000"></textarea></label><label class="field">Start Date & Time<input type="datetime-local" name="published_at"></label>@include('workspace.content-fields',['a'=>null])
-<label class="check"><input type="checkbox" name="publish" value="1">Publish / Schedule</label><div class="actions"><button>Save Changes</button></div></form></dialog>
+<label class="check"><input type="checkbox" name="publish" value="1" @checked(old('publish', true))>Publish / Schedule</label><div class="actions"><button>Save Changes</button></div></form></dialog>
 @endif
 @if(auth()->user()->role==='sfu_head')
 @include('workspace.sfu-scholar-dialog')

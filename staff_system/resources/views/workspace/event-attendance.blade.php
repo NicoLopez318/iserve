@@ -11,8 +11,8 @@
             @forelse($records as $a)
                 <tr>
                     <td>{{ $a->user->name }}</td><td>{{ $a->user->student_id }}</td><td>{{ $a->user->course }} / {{ $a->user->year_level }}</td>
-                    @include('workspace.attendance-time', ['record' => $a, 'side' => 'in'])
-                    @include('workspace.attendance-time', ['record' => $a, 'side' => 'out'])
+                    @include('workspace.attendance-time', ['record' => $a, 'side' => 'in', 'place' => $e->venue])
+                    @include('workspace.attendance-time', ['record' => $a, 'side' => 'out', 'place' => $e->venue])
                     <td>
                         {{ $e->type === 'leadership' && $a->status === 'approved' ? 'Verified' : Str::headline($a->status) }}
                         @if($e->type === 'leadership' && filled($a->awarded_badge))<small class="muted">Badge earned: {{ $a->awarded_badge }}</small>@endif

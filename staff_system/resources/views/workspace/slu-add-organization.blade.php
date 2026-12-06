@@ -5,7 +5,7 @@
         <input type="hidden" name="draft_id" value="{{ old('draft_id') }}">
         <input type="hidden" name="president_id" value="{{ old('president_id') }}">
         <h2 id="slu-org-create-title">Add Organization</h2>
-        <p class="slu-org-create-intro">Create the organization record and assign its initial management.</p>
+        <p class="slu-org-create-intro">Create the organization record now. You may assign an initial student leader now or add one later from the directory.</p>
 
         <div class="slu-org-create-card">
             <section aria-labelledby="slu-create-details">
@@ -53,10 +53,10 @@
             </section>
 
             <section aria-labelledby="slu-create-leader">
-                <h3 id="slu-create-leader">Initial Student Leader</h3>
+                <h3 id="slu-create-leader">Initial Student Leader <span class="muted">(Optional)</span></h3>
                 <div class="slu-create-leader-fields">
-                    <label>Student ID
-                        <span class="slu-create-search"><img src="/staff-assets/21-4727.svg" alt=""><input name="president_ref" list="slu-eligible-presidents" value="{{ old('president_ref') }}" placeholder="Search student ID (e.g. 2023-12345)" maxlength="120" aria-describedby="slu-leader-message" required></span>
+                    <label>Student ID <span class="muted">(optional)</span>
+                        <span class="slu-create-search"><img src="/staff-assets/21-4727.svg" alt=""><input name="president_ref" list="slu-eligible-presidents" value="{{ old('president_ref') }}" placeholder="Search student ID (optional)" maxlength="120" aria-describedby="slu-leader-message"></span>
                     </label>
                     <button type="button" class="slu-create-verify" data-verify-organization-leader>Verify</button>
                 </div>
@@ -75,7 +75,7 @@
                         <div><dt>Enrollment Status</dt><dd data-org-leader-enrollment>—</dd></div>
                     </dl>
                 </div>
-                <small class="slu-create-help">Student details come from iServe and are read-only here.</small>
+                <small class="slu-create-help">Student details come from iServe and are read-only here. You can add or assign a leader later.</small>
             </section>
 
             <section aria-labelledby="slu-create-portal">

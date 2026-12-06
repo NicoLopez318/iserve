@@ -170,7 +170,14 @@ class StaffPortalController extends Controller
  }
 
  public function page(Request $r,string $page='dashboard'){
-  $menus=self::menus($r->user()->role);abort_unless(isset($menus[$page]),404);
+  $menus=self::menus($r->user()->role);
+  // The organization directory is a shared read-only view for staff.  It used
+  // to be present only in the SLU Head menu, which made a valid direct URL
+  // return a misleading 404 for the other administrator portals.  Keep all
+  // organization mutations protected by their existing role checks, while
+  // allowing staff to open the directory and inspect the current records.
+  $organizationPage=$page==='organizations'&&in_array($r->user()->role,['admin','assistant','sfu_head','cvu_head','slu_head'],true);
+  abort_unless(isset($menus[$page])||$organizationPage,404);
   $adminDashboard=$page==='dashboard'&&$r->user()->role==='admin';
   $sfuDashboard=$page==='dashboard'&&$r->user()->role==='sfu_head';
   $sluDashboard=$page==='dashboard'&&$r->user()->role==='slu_head';
@@ -350,7 +357,7 @@ class StaffPortalController extends Controller
   $communityHourLimits=$r->user()->role==='cvu_head'?CommunityServiceHours::limits():[];
   $attendance=Attendance::with(['user','event','assignment'])->where('status','pending')->get();$journals=Journal::with('assignment.user')->where('status','pending')->get();
   $points=Point::with('user')->latest()->get();
-  $organizationPoints=($sluOrganizations&&!$membershipTab)?Point::join('users','points.user_id','=','users.id')
+  $organizationPoints=($organizationPage&&!$membershipTab)?Point::join('users','points.user_id','=','users.id')
    ->whereNotNull('users.organization_id')->selectRaw('users.organization_id, SUM(points.amount) AS total')
    ->groupBy('users.organization_id')->pluck('total','users.organization_id'):collect();
   $leadershipPoints=null;
@@ -387,7 +394,7 @@ class StaffPortalController extends Controller
    ->whereNotIn('status',['cancelled','rejected'])->when($availabilityDate,fn($q)=>$q->where('details->appointment_date',$availabilityDate))->get(['details'])
    ->countBy(fn($item)=>($item->details['appointment_date']??'').' '.($item->details['schedule']??'')):collect();
   $clearanceAvailability=$availabilityDate?$this->clearanceAvailability($slots,$clearanceBookings,$clearanceFilters):null;
-  $designs=json_decode(file_get_contents(base_path('design-pages.json')),true);$design=$designs[$r->user()->role][$page]??['title'=>$menus[$page],'description'=>''];
+  $designs=json_decode(file_get_contents(base_path('design-pages.json')),true);$design=$designs[$r->user()->role][$page]??['title'=>$menus[$page]??'Organizations','description'=>''];
   if($adminDashboard)$design['description']='Review assistant-verified reports and monitor all three units.';
   if($availabilityDate)$design['description']='Set office hours and available dates for clearance appointments.';
   if($cvuReports)$design['description']='Compile unit activity reports and submit them for review.';
@@ -437,7 +444,7 @@ class StaffPortalController extends Controller
   $sfuSummary=$sfuDashboard?$this->sfuSemesterSummary($r):null;
   $sluDeadlines=$sluDashboard?$this->sluDeadlines($events):collect();
   $sluActivity=$sluDashboard?$this->sluActivity($r):collect();
-  $orgDirectory=$sluOrganizations&&!$membershipTab?$this->organizationDirectory($r,$organizations,$organizationPoints):null;
+  $orgDirectory=$organizationPage&&!$membershipTab?$this->organizationDirectory($r,$organizations,$organizationPoints):null;
   $orgForm=$sluOrganizations?$this->organizationFormOptions():null;
   return view('workspace.page',compact('selectedReport','reportHistory','selectedRequest','selectedHistory','page','menus','design','requests','reports','reportPeriods','sluReportActivity','cvuReportHistory','cvuReportPreview','cvuHistoryReport','cvuReportSubmissionDates','counts','reportCounts','organizations','events','eventVenues','eventCalendar','seminarOverview','assignments','students','attendance','journals','points','leadershipPoints','scoringPublication','scoringHistory','audit','contentLibrary','slots','clearanceBookings','clearanceAvailability','canConfirmClearance','canConfirmSelectedClearance','rules','sfuPrograms','sfuSummary','fullSluQueue','fullProposalQueue','sluDeadlines','sluActivity','membershipTab','orgDirectory','orgForm','achievementCategories','achievementMatch','cvuSummary','cvuReviewQueue','cvuCommunityStats','archivedRequestCount','communityHourLimits','checkedStudent','community','adminOverview','studentVerificationPage','studentVerifications','selectedStudentVerification'));
  }
@@ -818,7 +825,8 @@ class StaffPortalController extends Controller
    $status=Str::of($details['status']??'active')->lower()->replace([' ','-'],'_')->toString();
    return [
     'organization'=>$organization,'college'=>$details['college']??'','adviser'=>$details['adviser']??'',
-    'acronym'=>$details['acronym']??'','status'=>isset($statuses[$status])?$status:'active',
+    'acronym'=>$details['acronym']??'','type'=>$details['type']??'','academic_year'=>$details['academic_year']??'',
+    'portal_visible'=>(bool)($details['portal_visible']??true),'status'=>isset($statuses[$status])?$status:'active',
      'points'=>(int)($points[$organization->id]??0),'deletionRequest'=>$deletionRequests->get((string)$organization->id),
    ];
   });
@@ -1150,21 +1158,26 @@ class StaffPortalController extends Controller
   StaffDrafts::assertOwned($r->user(),'organization',$draftId);
   $values=$r->validate([
    'name'=>'required|string|max:150|unique:organizations','description'=>'nullable|string|max:3000',
-   'president_id'=>'required|integer|exists:users,id','president_ref'=>'nullable|string|max:120','acronym'=>'required|regex:/^[A-Z0-9]{2,10}$/',
+   'president_id'=>'nullable|integer|exists:users,id','president_ref'=>'nullable|string|max:120','acronym'=>'required|regex:/^[A-Z0-9]{2,10}$/',
    'college'=>'required|string|max:100','type'=>'required|string|max:60','adviser'=>'required|string|max:120',
    'academic_year'=>'nullable|string|max:30','portal_visible'=>'sometimes|boolean',
-  ],['president_id.required'=>'Verify an eligible student before creating the organization.']);
+  ]);
 
   DB::transaction(function()use($r,$values,$draftId){
-   $student=User::whereKey($values['president_id'])->lockForUpdate()->firstOrFail();
-   $expectedReference=$student->student_id ?: 'Account #'.$student->id;
-   $submittedReference=$values['president_ref']??null;
-   if ($student->account_type!=='student'||$this->organizationLeaderIssue($student)
-    ||($submittedReference!==null&&strcasecmp(trim($submittedReference),trim($expectedReference))!==0)) {
-    throw ValidationException::withMessages(['president_id'=>'Select a verified student who is available to lead this organization.']);
+   $student=null;
+   if ($leaderId=$values['president_id']??null) {
+    $student=User::whereKey($leaderId)->lockForUpdate()->firstOrFail();
+    $expectedReference=$student->student_id ?: 'Account #'.$student->id;
+    $submittedReference=$values['president_ref']??null;
+    if ($student->account_type!=='student'||$this->organizationLeaderIssue($student)
+     ||($submittedReference!==null&&strcasecmp(trim($submittedReference),trim($expectedReference))!==0)) {
+     throw ValidationException::withMessages(['president_id'=>'Select a verified student who is available to lead this organization.']);
+    }
+   } elseif (filled($values['president_ref']??null)) {
+    throw ValidationException::withMessages(['president_id'=>'Verify the initial student leader or clear the optional leader field.']);
    }
    $organization=Organization::create(['name'=>$values['name'],'description'=>$values['description']??null]);
-   $student->update(['organization_id'=>$organization->id,'position'=>'President']);
+   if($student)$student->update(['organization_id'=>$organization->id,'position'=>'President']);
    $this->saveMetadata('organization.'.$organization->id,[
     ...\Illuminate\Support\Arr::only($values,['acronym','college','type','adviser','academic_year']),
     'portal_visible'=>$r->boolean('portal_visible',true),
@@ -1173,6 +1186,33 @@ class StaffPortalController extends Controller
    StaffDrafts::consume($r->user(),'organization',$draftId);
   },3);
   return back()->with('success','Organization created.');
+ }
+ public function updateOrganization(Request $r,Organization $organization)
+ {
+  $this->only($r,'slu_head');
+  $dialog='organization-edit-'.$organization->id;
+  $r->merge(['_dialog'=>$dialog]);
+  $values=$r->validate([
+   'name'=>'required|string|max:150|unique:organizations,name,'.$organization->id,
+   'description'=>'nullable|string|max:3000','acronym'=>'required|regex:/^[A-Z0-9]{2,10}$/',
+   'college'=>'required|string|max:100','type'=>'required|string|max:60','adviser'=>'required|string|max:120',
+   'academic_year'=>'nullable|string|max:30','portal_visible'=>'sometimes|boolean',
+  ]);
+  DB::transaction(function()use($r,$organization,$values){
+   $current=Organization::lockForUpdate()->findOrFail($organization->id);
+   $current->update([
+    'name'=>trim($values['name']),
+    'description'=>filled($values['description']??null)?trim($values['description']):null,
+   ]);
+   $metadata=$this->metadata('organization.'.$current->id);
+   $this->saveMetadata('organization.'.$current->id,[
+    ...$metadata,
+    ...\Illuminate\Support\Arr::only($values,['acronym','college','type','adviser','academic_year']),
+    'portal_visible'=>$r->boolean('portal_visible'),
+   ]);
+   $this->audit($r,'organization.update',(string)$current->id,$current->name);
+  },3);
+  return back()->with('success','Organization details updated.');
  }
  public function organizationDeletionRequest(Request $r,Organization $organization)
  {

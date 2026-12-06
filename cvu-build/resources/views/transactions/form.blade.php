@@ -1,12 +1,12 @@
 @extends('layouts.blue')
 @section('title',App\Models\ServiceRequest::kinds()[$kind].' · iServe')
-@php($showRequiredMarks = $kind === 'activity' || in_array($kind, config('portal.office.cvu_head', []), true))
-@section('content')<div class="center-page wide-form"><h1>{{ App\Models\ServiceRequest::kinds()[$kind] }}</h1><section class="blue-card">@include('components.flash')<div class="steps"><span class="active">1. Basic information</span><span>2. Details & documents</span><span>3. Confirmation</span></div><form data-transaction-wizard @if($errors->hasAny(['details.other_complaint','details.parent_guardian_*']) || ($kind==='id-replacement' && $errors->any())) data-wizard-start="1" @endif action="/apply/{{ $kind }}" method="post" enctype="multipart/form-data">@csrf
+@php($showRequiredMarks = true)
+@section('content')<div class="center-page wide-form">@if($kind==='achievement' && $portalContent->isNotEmpty())<section class="portal-content-notices" aria-label="Student Leadership updates">@foreach($portalContent as $notice)<article class="notice"><strong>{{ $notice->title }}</strong>@if(isset($notice->metadata['image']))<img src="/content-image/{{ $notice->id }}" alt="{{ $notice->title }}" style="display:block;max-width:100%;max-height:220px;object-fit:contain;margin:12px 0">@endif<p class="pre-wrap">{{ $notice->body }}</p>@if($destination=\App\Support\PortalContent::destination($notice->metadata['cta_destination']??null))<a href="{{ $destination }}">{{ $notice->metadata['cta_label']??'View details' }}</a>@endif</article>@endforeach</section>@endif<h1>{{ App\Models\ServiceRequest::kinds()[$kind] }}</h1><section class="blue-card">@include('components.flash')<div class="steps"><span class="active">1. Basic information</span><span>2. Details & documents</span><span>3. Confirmation</span></div><form data-transaction-wizard @if($errors->hasAny(['details.other_complaint','details.parent_guardian_*']) || ($kind==='id-replacement' && $errors->any())) data-wizard-start="1" @endif action="/apply/{{ $kind }}" method="post" enctype="multipart/form-data">@csrf
 <fieldset data-form-step="0"><legend>Basic Information</legend><div class="form-grid"><label>Full Name<input value="{{ auth()->user()->name }}" readonly></label><label>{{ auth()->user()->account_type==='student'?'Student ID':'Account Type' }}<input value="{{ auth()->user()->student_id??ucfirst(auth()->user()->account_type) }}" readonly></label>@if(auth()->user()->account_type==='student')<label>Course<input value="{{ auth()->user()->course }}" readonly></label><label>Year Level<input value="{{ auth()->user()->year_level }}" readonly></label>@endif</div><a href="/profile/setup">Edit profile information</a></fieldset>
 <fieldset data-form-step="1"><legend>Details</legend>
 @if($kind === 'activity')
     <p class="required-field-note">Fields marked with an asterisk (*) are required to submit the proposal.</p>
-@elseif($showRequiredMarks)
+@else
     <x-required-note />
 @endif
 <div class="form-grid">

@@ -18,13 +18,13 @@
         <span>Time Out <time datetime="{{ $a->time_out->toAtomString() }}">{{ $a->time_out->format('M j, g:i A') }}</time></span>
     @else
         <form method="post" action="/events/{{ $event->id }}" data-attendance-window
-              @if($needsProof) enctype="multipart/form-data" data-attendance-location @endif
+              @if($needsProof) enctype="multipart/form-data" data-attendance-location data-watermark-submit data-watermark-title="{{ $label }} - {{ $event->title }}" data-watermark-name="{{ auth()->user()->name }}" data-watermark-student-id="{{ auth()->user()->student_id }}" @endif
               data-server-time="{{ $serverTime->getTimestamp() }}" data-start="{{ $event->starts_at->getTimestamp() }}"
               data-end="{{ $deadline->getTimestamp() }}">
             @csrf
             <input type="hidden" name="action" value="{{ $a->time_in ? 'out' : 'in' }}">
             @if($needsProof)
-                <label>Check-in photo
+                <label><span>Check-in photo <x-required-mark /></span>
                     <input type="file" name="photo" accept="image/jpeg,image/png,image/webp" capture="user" required>
                 </label>
                 @include('portal.attendance-location')

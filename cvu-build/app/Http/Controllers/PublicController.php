@@ -1,5 +1,6 @@
 <?php
 namespace App\Http\Controllers;
+use App\Support\SubmissionDocumentReminders;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 class PublicController extends Controller {
@@ -37,7 +38,8 @@ class PublicController extends Controller {
   $services=collect(self::services())->filter(fn($s)=>(!$serviceUnit||$s['unit']===$serviceUnit)&&(!$serviceSearch||str_contains(strtolower($s['title']),strtolower($serviceSearch))));
   $announcements=DB::table('announcements')->whereNotNull('published_at')->where('published_at','<=',now())->when($announcementUnit,fn($q)=>$q->where('unit',$announcementUnit))->when($announcementSearch,fn($q)=>$q->where(fn($q)=>$q->where('title','like','%'.$announcementSearch.'%')->orWhere('body','like','%'.$announcementSearch.'%')))->orderByDesc('published_at')->get();
   $announcements=$announcements->filter(fn($a)=>\App\Support\PortalContent::active($a,$r->user()));
-  return view('public.page',compact('page','units','services','announcements','serviceSearch','serviceUnit','announcementSearch','announcementUnit'));
+  $submissionReminders=$r->user()&&!$r->user()->isStaff()?SubmissionDocumentReminders::sync($r->user()):[];
+  return view('public.page',compact('page','units','services','announcements','serviceSearch','serviceUnit','announcementSearch','announcementUnit','submissionReminders'));
  }
  public function contentImage(Request $r,int $id){$item=DB::table('announcements')->find($id);abort_unless($item,404);$staff=$r->user()?->isStaff()??false;abort_unless($staff||($item->published_at&&\Carbon\Carbon::parse($item->published_at)->lte(now())&&\App\Support\PortalContent::active($item,$r->user())),404);$meta=\App\Support\PortalContent::metadata($id);$file=$meta['image']??null;abort_unless($file&&\Illuminate\Support\Facades\Storage::exists($file['path']),404);return \Illuminate\Support\Facades\Storage::response($file['path']);}
  public function announcement(Request $r){

@@ -65,6 +65,38 @@ class StaffManagementTest extends TestCase {
   $this->get('/workspace/organizations?review='.$membership->id)->assertOk()->assertSeeHtml('id="transaction-review"');
  }
 
+ public function test_slu_head_can_edit_organization_profile_and_bio_from_the_directory_banner():void
+ {
+  $head=$this->actor('slu_head');
+  $organization=Organization::create(['name'=>'Original Society','description'=>'Original organization bio.']);
+  DB::table('settings')->insert(['key'=>'staff.organization.'.$organization->id,'value'=>json_encode([
+   'acronym'=>'OS','college'=>'Original College','type'=>'Academic','adviser'=>'Original Adviser',
+   'academic_year'=>'2026-2027','portal_visible'=>true,
+  ])]);
+  $url='/workspace/organization/'.$organization->id;
+  $payload=[
+   'name'=>'Updated Society','description'=>'Updated organization bio for students.',
+   'acronym'=>'US','college'=>'Computing','type'=>'Non-Academic','adviser'=>'Updated Adviser',
+   'academic_year'=>'2027-2028','portal_visible'=>'0',
+  ];
+
+  $this->actingAs($this->actor('assistant'))->patch($url,$payload)->assertForbidden();
+  $this->actingAs($head)->get('/workspace/organizations')->assertOk()
+   ->assertSeeText('Edit Details')->assertSeeText('Original organization bio.');
+  $this->actingAs($head)->from('/workspace/organizations')->patch($url,$payload)
+   ->assertRedirect('/workspace/organizations')->assertSessionHasNoErrors();
+
+  $this->assertDatabaseHas('organizations',['id'=>$organization->id,'name'=>'Updated Society','description'=>'Updated organization bio for students.']);
+  $metadata=json_decode(DB::table('settings')->where('key','staff.organization.'.$organization->id)->value('value'),true);
+  $this->assertSame('US',$metadata['acronym']);
+  $this->assertSame('Computing',$metadata['college']);
+  $this->assertSame('Non-Academic',$metadata['type']);
+  $this->assertSame('Updated Adviser',$metadata['adviser']);
+  $this->assertSame('2027-2028',$metadata['academic_year']);
+  $this->assertFalse($metadata['portal_visible']);
+  $this->get('/workspace/organizations')->assertSeeText('Updated Society')->assertSeeText('Updated organization bio for students.')->assertSeeText('Hidden');
+ }
+
  public function test_slu_proposal_queue_filters_and_expands_with_live_application_details():void {
   $head=$this->actor('slu_head');
   $student=$this->actor('student');
@@ -327,7 +359,8 @@ class StaffManagementTest extends TestCase {
   }
   $application=ServiceRequest::create(['user_id'=>$this->actor('student')->id,'ticket'=>'TFD-MULTI','kind'=>'scholarship','details'=>[],'files'=>$files]);
   $this->actingAs($this->actor('sfu_head'))->get('/workspace/applications?review='.$application->id)
-   ->assertOk()->assertSeeText('3 of 3 Complete')->assertSeeTextInOrder(['Registration Form','front.pdf','back.pdf']);
+   ->assertOk()->assertSeeText('3 of 3 Complete')->assertSeeTextInOrder(['Registration Form','front.pdf','back.pdf'])
+   ->assertSeeHtml('class="sfu-attachment-preview"')->assertSeeHtml('alt="Preview 1 x 1 ID Picture: photo.png"');
   foreach($files as $key=>$file){
    $this->get(route('staff.requests.attachment-view',['serviceRequest'=>$application,'key'=>$key]))
     ->assertOk()->assertHeader('Content-Type',$key==='photo'?'image/png':'application/pdf');
@@ -532,6 +565,8 @@ class StaffManagementTest extends TestCase {
   $this->get($url.'&attendance_event='.$first->id)->assertOk()
    ->assertSee('open data-auto-open',false)->assertSeeText('Read submitted reflection')
    ->assertSeeText('Check-in location 15.97621, 120.57131 (±12.5 m)')
+   ->assertSeeText(\App\Support\AttendanceLocation::coordinates(['latitude'=>15.97621,'longitude'=>120.57131]))
+   ->assertSeeText('Mini-Gym, Urdaneta City, Pangasinan')->assertSeeText('View photo')
    ->assertSeeText('Completed this university activity.')->assertSeeText('Confirm event participation')->assertSeeText('Confirm task completion');
   $photo='/staff/attendance/'.$record->id.'/evidence/in?preview=1';
   $this->get($photo)->assertOk()->assertHeader('Content-Type','image/png');
@@ -1388,6 +1423,8 @@ class StaffManagementTest extends TestCase {
    ->assertSeeTextInOrder(['Proposal Deadline Reminder','Scheduled'])
    ->assertSeeTextInOrder(['Organization Spotlight','Draft'])
    ->assertSeeTextInOrder(['Old Evidence Guide','Expired'])
+   ->assertSee(config('app.student_portal_url').'/portal/leadership/dashboard',false)
+   ->assertSee(config('app.student_portal_url').'/portal/leadership/events',false)
    ->assertSeeHtml('data-content-prev')->assertSeeHtml('data-content-next')
    ->assertViewHas('contentLibrary',fn($data)=>$data['preview']->pluck('item.title')->all()===['Leadership Week','Campus Clean Drive']);
   $this->get($url.'?'.http_build_query(['search'=>'deadline','type'=>'Notification','location'=>'Student Dashboard','status'=>'scheduled']))

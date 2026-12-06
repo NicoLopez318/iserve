@@ -73,7 +73,11 @@ class CvuFlowController extends Controller {
  }
  public function community(Request $r){
   $u=$this->student($r);
-  $a=$u->assignments()->whereIn('status',['active','completed'])->orderByRaw("CASE WHEN status = 'active' THEN 0 ELSE 1 END")->latest('id')->first();
+  // Start with the earliest active violation so the landing page follows the
+  // same sequential-access rule as the Community Service portal.
+  $a=$u->assignments()->whereIn('status',['active','completed'])
+   ->orderByRaw("CASE WHEN status = 'active' THEN 0 ELSE 1 END")
+   ->orderBy('created_at')->orderBy('id')->first();
   return view('cvu.community',compact('u','a'));
  }
  public function confirmStudent(Request $r){

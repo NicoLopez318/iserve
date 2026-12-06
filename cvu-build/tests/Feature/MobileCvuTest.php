@@ -78,6 +78,28 @@ class MobileCvuTest extends TestCase
         $this->getJson(self::BASE.'/records')->assertOk()->assertJsonPath('records.0.modules.1.status', 'pending');
     }
 
+    public function test_mobile_records_hide_later_active_violations_until_the_first_is_completed(): void
+    {
+        Storage::fake('local');
+        $student = $this->student(['values_verified_at' => now()]);
+        $first = $this->assignment($student, 'CV-FIRST');
+        $second = $this->assignment($student, 'CV-SECOND');
+        $photo = UploadedFile::fake()->createWithContent(
+            'attendance.png',
+            base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a17kAAAAASUVORK5CYII='),
+        );
+        $location = ['latitude' => 15.978321, 'longitude' => 120.557432, 'location_accuracy' => 15];
+
+        $this->actingAs($student)->getJson(self::BASE.'/records')->assertOk()
+            ->assertJsonCount(1, 'records')->assertJsonPath('records.0.id', $first->id);
+        $this->postJson(self::BASE.'/clock', ['assignment_id' => $second->id, 'action' => 'in', 'photo' => $photo] + $location)
+            ->assertUnprocessable()->assertJsonValidationErrors('workflow');
+
+        $first->update(['status' => 'completed']);
+        $this->getJson(self::BASE.'/records')->assertOk()
+            ->assertJsonCount(2, 'records')->assertJsonPath('records.1.id', $second->id);
+    }
+
     private function student(array $overrides = []): User
     {
         $id = uniqid('student');

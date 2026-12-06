@@ -2,6 +2,7 @@
 @section('content')
 <div class="center-page wide-form">
     <h1>Notifications</h1>
+    @include('portal.submission-reminders')
     <section class="blue-card">
         @forelse($items as $item)
             @php
@@ -13,7 +14,7 @@
                 if (!auth()->user()->isStaff() && is_string($url)) {
                     $parts = parse_url(str_starts_with($url, '/') || str_contains($url, '://') ? $url : '//'.$url);
                     $path = $parts['path'] ?? '';
-                    if (preg_match('~\A/(?:requests/\d+|(?:cvu|leadership|scholar)/submitted/\d+|apply/seminar|portal/(?:values|leadership|scholar)(?:/[a-z-]+)?)\z~', $path)) {
+                    if (preg_match('~\A/(?:requests/\d+(?:/proposal/edit)?|submissions|(?:cvu|leadership|scholar)/submitted/\d+|apply/seminar|portal/(?:values|leadership|scholar)(?:/[a-z-]+)?)\z~', $path)) {
                         $url = $path.(isset($parts['query']) ? '?'.$parts['query'] : '').(isset($parts['fragment']) ? '#'.$parts['fragment'] : '');
                     }
                 }

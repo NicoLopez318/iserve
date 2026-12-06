@@ -22,6 +22,7 @@
             <input type="hidden" name="section" value="requirements">
             <fieldset>
                 <legend>Pre-activity requirements</legend>
+                <x-required-note />
                 @if($missing)
                     <p>Missing off-campus requirements: {{ implode(', ', $missing) }}.</p>
                 @elseif($offCampus)
@@ -32,7 +33,7 @@
                     @php($saved = $proposal->files[$key] ?? null)
                     @php($path = is_array($saved) ? ($saved['path'] ?? null) : $saved)
                     <div class="upload-row">
-                        <label for="proposal-file-{{ $key }}">{{ $label }}</label>
+                        <label for="proposal-file-{{ $key }}">{{ $label }} @if($offCampus && !$path && isset($missing[$key]))<x-required-mark />@endif</label>
                         @if($path)
                             <a href="{{ url('/requests/'.$proposal->id.'/files/'.$key) }}">{{ is_array($saved) ? ($saved['name'] ?? basename($path)) : basename($path) }}</a>
                         @elseif(isset($missing[$key]))

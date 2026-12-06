@@ -1,0 +1,6 @@
+/* Keep native dropdown choices readable across desktop and mobile forms. */
+select,
+select option {
+    font-size: 16px !important;
+    line-height: 1.35;
+}

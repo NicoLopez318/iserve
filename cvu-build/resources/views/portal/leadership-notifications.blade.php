@@ -3,6 +3,7 @@
 @section('subtitle', 'Announcements and notifications from the Student Leadership Unit')
 
 @section('content')
+    @include('portal.submission-reminders')
     @include('portal.activity-document-reminders')
     @forelse($announcements as $announcement)
         <article class="panel">

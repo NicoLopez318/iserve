@@ -15,8 +15,6 @@
 <div><dt>Course</dt><dd>{{ $u->course ?: 'Not provided' }}</dd></div>
 <div><dt>Year level</dt><dd>{{ $u->year_level ?: 'Not provided' }}</dd></div>
 <div><dt>UCU student verification</dt><dd>{{ match($u->preferences['enrollment_form']['status'] ?? null) { 'approved' => 'Bonafide UCU student verified', 'pending' => 'Enrollment Form submitted · Pending verification', 'rejected' => 'Enrollment Form needs to be resubmitted', default => 'Enrollment Form required' } }}</dd></div>
-<div><dt>Organization</dt><dd>{{ $u->organization?->name ?? 'No organization yet' }}</dd></div>
-<div><dt>Position</dt><dd>{{ $u->position ?: 'Not assigned' }}</dd></div>
 @elseif($u->account_type==='employee')
 <div><dt>Employee ID</dt><dd>{{ $u->employee_id ?: 'Not provided' }}</dd></div>
 <div><dt>College / Office</dt><dd>{{ $u->office ?: 'Not provided' }}</dd></div>

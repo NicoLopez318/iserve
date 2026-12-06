@@ -49,10 +49,17 @@
                         <div class="sfu-attachment-list">
                             @foreach($attachments as $attachmentKey => $file)
                                 @php
-                                    $name = is_array($file) ? ($file['name'] ?? null) : null;
+                                    $name = is_array($file) ? ($file['name'] ?? null) : (is_string($file) ? basename($file) : null);
+                                    $attachmentUrl = route('staff.requests.attachment-view', ['serviceRequest' => $item, 'key' => $attachmentKey]);
+                                    $isImage = in_array(strtolower(pathinfo((string) $name, PATHINFO_EXTENSION)), ['jpg', 'jpeg', 'png', 'webp', 'gif'], true);
                                 @endphp
-                                <a class="sfu-attachment" href="{{ route('staff.requests.attachment-view', ['serviceRequest' => $item, 'key' => $attachmentKey]) }}" target="_blank" rel="noopener" aria-label="Open {{ $label }}{{ $name ? ': '.$name : '' }}">
-                                    <img src="/staff-assets/21-4782.svg" alt="">{{ $name ?: 'View' }}
+                                <a class="sfu-attachment{{ $isImage ? ' sfu-attachment-image' : '' }}" href="{{ $attachmentUrl }}" target="_blank" rel="noopener" aria-label="Open {{ $label }}{{ $name ? ': '.$name : '' }}">
+                                    @if($isImage)
+                                        <img class="sfu-attachment-preview" src="{{ $attachmentUrl }}" alt="Preview {{ $label }}{{ $name ? ': '.$name : '' }}" loading="lazy">
+                                    @else
+                                        <img src="/staff-assets/21-4782.svg" alt="">
+                                    @endif
+                                    <span>{{ $name ?: 'View' }}</span>
                                 </a>
                             @endforeach
                         </div>

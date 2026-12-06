@@ -8,6 +8,7 @@ class PortalContent {
  public static function metadata(int $id):array{return json_decode(DB::table('settings')->where('key','staff.content.'.$id)->value('value')??'[]',true)??[];}
  public static function active($item,$user=null,?array $meta=null):bool{$meta??=self::metadata($item->id);if(!empty($meta['ends_at'])&&Carbon::parse($meta['ends_at'])->isPast())return false;if(($meta['audience']??'All Students')==='All Student Leaders'&&(!$user||!$user->organization_id))return false;return true;}
  public static function destination(?string $key):?string{return ['events'=>'/portal/leadership/events','organizations'=>'/portal/leadership/organization','proposals'=>'/apply/activity','achievements'=>'/apply/achievement'][$key??'']??null;}
+ public static function locationDestination(?string $location):string{return match($location){'Event & Activities'=>'/portal/leadership/events','Achievement Form'=>'/apply/achievement',default=>'/portal/leadership/dashboard'};}
 
  public static function leadershipNotifications(User $user):Collection
  {
@@ -20,7 +21,6 @@ class PortalContent {
    $item->publishedAt=Carbon::parse($item->published_at);
    return $item;
   })->filter(fn($item)=>$item->publishedAt->lte(now())&&!empty($item->metadata['portal_location'])
-   &&in_array($item->metadata['content_type']??'Announcement Banner',['Announcement Banner','Notification'],true)
    &&self::active($item,$user,$item->metadata))->sortByDesc('publishedAt');
  }
 

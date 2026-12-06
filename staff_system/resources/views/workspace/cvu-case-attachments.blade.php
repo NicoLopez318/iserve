@@ -5,6 +5,8 @@
             @php
                 $path = $item->attachmentPath($key);
                 $filename = basename(is_array($file) ? ($file['name'] ?? $path ?? $key) : ($path ?? $key));
+                $attachmentUrl = route('staff.requests.attachment-view', ['serviceRequest' => $item, 'key' => $key]);
+                $isImage = in_array(strtolower(pathinfo($filename, PATHINFO_EXTENSION)), ['jpg', 'jpeg', 'png'], true);
                 $bytes = is_array($file) && is_numeric($file['size'] ?? null) ? (int) $file['size'] : null;
                 $size = match (true) {
                     $bytes === null => null,
@@ -14,9 +16,13 @@
                 };
             @endphp
             <li>
-                <a href="{{ route('staff.requests.attachment-view', ['serviceRequest' => $item, 'key' => $key]) }}" target="_blank" rel="noopener">
-                    <span aria-hidden="true">📎</span>
-                    {{ $filename ?: $key }}
+                <a class="{{ $isImage ? 'cvu-evidence-image-link' : '' }}" href="{{ $attachmentUrl }}" target="_blank" rel="noopener" aria-label="Open {{ $filename ?: $key }}">
+                    @if($isImage)
+                        <img class="cvu-evidence-image" src="{{ $attachmentUrl }}" alt="Preview {{ $filename ?: $key }}" loading="lazy">
+                    @else
+                        <span aria-hidden="true">📎</span>
+                    @endif
+                    <span>{{ $filename ?: $key }}</span>
                     @if($size)<small>{{ $size }}</small>@endif
                 </a>
             </li>

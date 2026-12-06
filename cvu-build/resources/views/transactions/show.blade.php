@@ -28,9 +28,8 @@
     <a class="btn secondary" href="{{ route('activity.proposal.edit', $q) }}">Edit / Upload Requirements</a>
 @endif
 @if($q->user_id===auth()->id()&&$q->status==='needs_revision')<form method="post" action="/requests/{{ $q->id }}/revise" enctype="multipart/form-data">@csrf
-@php($isCvuTransaction = $q->office() === 'cvu_head')
-@if($isCvuTransaction) <x-required-note /> @endif
-<label><span>Response to the reviewer @if($isCvuTransaction) <x-required-mark /> @endif</span><textarea name="revision" rows="4" required minlength="10"></textarea></label>
+<x-required-note />
+<label><span>Response to the reviewer <x-required-mark /></span><textarea name="revision" rows="4" required minlength="10"></textarea></label>
 @php($addAffidavit = false)
 @if($q->kind==='id-replacement')
     @include('transactions.id-replacement-payment', ['paymentDetails'=>$q->details])
@@ -42,7 +41,21 @@
     @php($required = ($needsPhoto && $key === $photoKey) || ($addAffidavit && $key === 'evidence'))
     @php($isPhoto = $key === $photoKey || ($q->kind === 'scholarship' && preg_match('/^photo-\d+$/D', $key)))
     @php($accept = $isPhoto ? '.jpg,.jpeg,.png' : ($key === 'completion_report' ? '.pdf,.docx,.jpg,.jpeg,.png' : '.pdf,.jpg,.jpeg,.png'))
-    <label><span>{{ $required ? $label : 'Replace '.$label.' (optional)' }} @if($isCvuTransaction && $required) <x-required-mark /> @endif</span>
+    @php($saved = $q->files[$key] ?? null)
+    @php($savedPath = $q->attachmentPath($key))
+    @php($savedName = is_array($saved) ? ($saved['name'] ?? basename($savedPath ?? $key)) : basename($savedPath ?? $key))
+    @php($savedIsImage = $savedPath && Storage::exists($savedPath) && in_array(strtolower(pathinfo($savedName, PATHINFO_EXTENSION)), ['jpg','jpeg','png'], true))
+    @if($savedIsImage)
+        <div class="transaction-existing-upload" data-existing-upload>
+            <a href="{{ route('requests.student-image-preview', ['serviceRequest'=>$q, 'key'=>$key]) }}" target="_blank" rel="noopener">
+                <img src="{{ route('requests.student-image-preview', ['serviceRequest'=>$q, 'key'=>$key]) }}" alt="Current {{ $label }}" loading="lazy">
+            </a>
+            <button type="button" class="transaction-existing-upload-remove" data-remove-existing-upload aria-label="Remove current {{ $label }}">×</button>
+            <input type="hidden" name="remove_documents[]" value="{{ $key }}" disabled data-remove-existing-key>
+            <small>Current upload. Remove it to replace it.</small>
+        </div>
+    @endif
+    <label><span>{{ $required ? $label : 'Replace '.$label.' (optional)' }} @if($required) <x-required-mark /> @endif</span>
         <input type="file" name="documents[{{ $key }}]" accept="{{ $accept }}" data-upload-label="{{ $label }}"
                data-max-mb="{{ $q->kind === 'activity' ? 10 : 5 }}" @required($required)>
     </label>

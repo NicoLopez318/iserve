@@ -7,6 +7,7 @@
             $achievements = $orgDirectory['achievements']->get($organization->id, collect());
             $memberDialog = 'organization-member-'.$organization->id;
             $rolesDialog = 'organization-roles-'.$organization->id;
+            $editDialog = 'organization-edit-'.$organization->id;
         @endphp
 
         <dialog id="organization-{{ $organization->id }}" class="slu-org-manage-dialog" aria-labelledby="organization-title-{{ $organization->id }}"
@@ -18,13 +19,15 @@
                     <h2 id="organization-title-{{ $organization->id }}">{{ $organization->name }}</h2>
                     <p>{{ $organization->members_count }} {{ Str::plural('Member', $organization->members_count) }} · {{ $entry['adviser'] ? '1 Adviser' : '0 Advisers' }} · {{ number_format($entry['points']) }} points</p>
                 </div>
+                <button class="sfu-button outline slu-org-edit-button" type="button" data-dialog="{{ $editDialog }}">Edit Details</button>
             </header>
 
             <div class="slu-org-manage-body">
                 <dl class="slu-org-manage-facts">
                     <div><dt><img src="/staff-assets/21-5331.svg" alt="">President:</dt><dd>{{ $president?->name ?? '—' }}</dd></div>
                     <div><dt><img src="/staff-assets/21-5331.svg" alt="">Adviser:</dt><dd>{{ $entry['adviser'] ?: '—' }}</dd></div>
-                    <div><dt><img src="/staff-assets/21-5559.svg" alt="">Portal Visibility:</dt><dd class="slu-org-verified">Published</dd></div>
+                    <div><dt><img src="/staff-assets/21-5559.svg" alt="">Portal Visibility:</dt><dd @class(['slu-org-verified'=>$entry['portal_visible']])>{{ $entry['portal_visible'] ? 'Published' : 'Hidden' }}</dd></div>
+                    <div class="slu-org-description-fact"><dt>Organization Bio:</dt><dd>{{ $organization->description ?: 'No organization bio has been added yet.' }}</dd></div>
                 </dl>
 
                 <div class="slu-org-manage-card">
@@ -71,6 +74,77 @@
                     </div>
                 </div>
             </div>
+        </dialog>
+
+        <dialog id="{{ $editDialog }}" class="slu-org-create-dialog slu-org-edit-dialog" aria-labelledby="{{ $editDialog }}-title"
+            @if(old('_dialog') === $editDialog) open data-auto-open @endif>
+            <button type="button" class="close-dialog" data-close aria-label="Close Edit Organization Details">Ã—</button>
+            <form method="post" action="{{ route('staff.organization.update', ['organization'=>$organization]) }}">
+                @csrf
+                @method('PATCH')
+                <input type="hidden" name="_dialog" value="{{ $editDialog }}">
+                <h2 id="{{ $editDialog }}-title">Edit Organization Details</h2>
+                <p class="slu-org-create-intro">Update the organization profile and the description shown in the directory.</p>
+
+                <div class="slu-org-create-card">
+                    <section aria-labelledby="{{ $editDialog }}-profile-title">
+                        <h3 id="{{ $editDialog }}-profile-title">Organization Profile</h3>
+                        <div class="slu-create-fields">
+                            <label>Organization Name
+                                <input name="name" value="{{ old('name', $organization->name) }}" maxlength="150" required>
+                                @if(old('_dialog') === $editDialog) @error('name')<span class="sfu-review-error" role="alert">{{ $message }}</span>@enderror @endif
+                            </label>
+                            <label>Acronym
+                                <input name="acronym" value="{{ old('acronym', $entry['acronym']) }}" pattern="[A-Z0-9]{2,10}" maxlength="10" required>
+                                <small>2–10 uppercase letters or numbers.</small>
+                                @if(old('_dialog') === $editDialog) @error('acronym')<span class="sfu-review-error" role="alert">{{ $message }}</span>@enderror @endif
+                            </label>
+                            <label>College / Department
+                                <input name="college" value="{{ old('college', $entry['college']) }}" maxlength="100" required>
+                                @if(old('_dialog') === $editDialog) @error('college')<span class="sfu-review-error" role="alert">{{ $message }}</span>@enderror @endif
+                            </label>
+                            <label>Organization Type
+                                <select name="type" required>
+                                    <option value="">Select organization type</option>
+                                    @foreach(['Academic','Non-Academic'] as $type)
+                                        <option value="{{ $type }}" @selected(old('type', $entry['type']) === $type)>{{ $type }}</option>
+                                    @endforeach
+                                </select>
+                                @if(old('_dialog') === $editDialog) @error('type')<span class="sfu-review-error" role="alert">{{ $message }}</span>@enderror @endif
+                            </label>
+                            <label>Adviser
+                                <input name="adviser" value="{{ old('adviser', $entry['adviser']) }}" maxlength="120" required>
+                                @if(old('_dialog') === $editDialog) @error('adviser')<span class="sfu-review-error" role="alert">{{ $message }}</span>@enderror @endif
+                            </label>
+                            <label>Academic Year
+                                <input name="academic_year" value="{{ old('academic_year', $entry['academic_year']) }}" maxlength="30">
+                                @if(old('_dialog') === $editDialog) @error('academic_year')<span class="sfu-review-error" role="alert">{{ $message }}</span>@enderror @endif
+                            </label>
+                        </div>
+                        <label class="slu-edit-description">Organization Bio / Description
+                            <textarea name="description" maxlength="3000" rows="5" placeholder="Tell students what this organization does.">{{ old('description', $organization->description) }}</textarea>
+                            @if(old('_dialog') === $editDialog) @error('description')<span class="sfu-review-error" role="alert">{{ $message }}</span>@enderror @endif
+                        </label>
+                    </section>
+
+                    <section aria-labelledby="{{ $editDialog }}-portal-title">
+                        <h3 id="{{ $editDialog }}-portal-title">Portal Access</h3>
+                        <div class="slu-create-portal-row">
+                            <label class="slu-portal-switch">
+                                <input type="hidden" name="portal_visible" value="0">
+                                <input type="checkbox" id="{{ $editDialog }}-visible" role="switch" name="portal_visible" value="1" @checked(old('portal_visible', $entry['portal_visible']))>
+                                <span aria-hidden="true"></span>
+                            </label>
+                            <p><label for="{{ $editDialog }}-visible">Show in Student Leadership Portal</label><small>Students can select this organization on the leadership application.</small></p>
+                        </div>
+                    </section>
+                </div>
+
+                <div class="slu-create-actions">
+                    <button type="button" class="quiet" data-close>Cancel</button>
+                    <button type="submit" class="sfu-button">Save Changes</button>
+                </div>
+            </form>
         </dialog>
 
         @include('workspace.organization-member-dialog', ['dialogId'=>$memberDialog, 'title'=>'Add / Accept Member', 'candidates'=>$students->whereNull('organization_id'), 'adding'=>true])

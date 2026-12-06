@@ -22,6 +22,8 @@ class CvuFlowTest extends TestCase {
   $page='/portal/values/community-service?assignment=';
   $this->actingAs($student)->get($page.$first->id)->assertOk()->assertSee('CVU Feedback')
    ->assertSee('CVU Reviewer')->assertSee('Please bring the signed attendance slip.');
+  $this->get($page.$second->id)->assertStatus(422)->assertSee('Finish your earlier active violation');
+  $first->update(['status'=>'completed']);
   $this->get($page.$second->id)->assertOk()->assertSee('No feedback for this violation yet.')
    ->assertDontSee('Please bring the signed attendance slip.');
   $this->actingAs($outsider)->get($page.$first->id)->assertNotFound();
@@ -46,7 +48,7 @@ class CvuFlowTest extends TestCase {
   $this->post($clock,['action'=>'in','assignment_id'=>$foreign->id,'photo'=>$image()]+$position)->assertNotFound();
   $this->from($page)->post($clock,['action'=>'in','photo'=>$image()]+$position)->assertSessionHasErrors('workflow');
   $this->post($clock,['action'=>'in','assignment_id'=>$first->id,'photo'=>$image()]+$position)->assertRedirect()->assertSessionHasNoErrors();
-  $this->get($page.'?assignment='.$second->id)->assertOk()->assertSee('Another violation has an open duty session.');
+  $this->get($page.'?assignment='.$second->id)->assertStatus(422)->assertSee('Finish your earlier active violation');
   $this->post($clock,['action'=>'out','assignment_id'=>$second->id,'photo'=>$image()]+$position)->assertSessionHasErrors('workflow');
   $this->post($clock,['action'=>'in','assignment_id'=>$second->id,'photo'=>$image()]+$position)->assertSessionHasErrors('workflow');
   $this->travel(120)->minutes();
@@ -55,12 +57,13 @@ class CvuFlowTest extends TestCase {
   $this->assertSame(120,$session->minutes);
   $this->assertSame(0,$first->approvedMinutes());
   $session->update(['status'=>'approved']);
-  $this->post($clock,['action'=>'in','assignment_id'=>$second->id,'photo'=>$image()]+$position)->assertRedirect()->assertSessionHasNoErrors();
-  $this->assertSame(0,$second->approvedMinutes());
   $journal=['module'=>2,'answer'=>str_repeat('My service learning reflection. ',3)];
-  $this->post('/community/journal',$journal+['assignment_id'=>$second->id])->assertSessionHasErrors('workflow');
   $this->post('/community/journal',$journal+['assignment_id'=>$first->id])->assertRedirect()->assertSessionHasNoErrors();
   $this->assertSame(2,$first->journals()->sole()->module);
+  $first->update(['status'=>'completed']);
+  $this->post($clock,['action'=>'in','assignment_id'=>$second->id,'photo'=>$image()]+$position)->assertRedirect()->assertSessionHasNoErrors();
+  $this->assertSame(0,$second->approvedMinutes());
+  $this->post('/community/journal',$journal+['assignment_id'=>$second->id])->assertSessionHasErrors('workflow');
   $this->assertSame(0,$second->journals()->count());
   $this->get($page)->assertOk()->assertSee('Time In is already recorded. Use Time Out to close the session.');
  }

@@ -96,5 +96,11 @@ dialog[data-auto-open][open]:not(:modal){position:fixed;inset:0;z-index:10}
 .organization-document-frame { width: 100%; height: 72vh; border: 1px solid #ccc; border-radius: 8px; background: #fff; }
 .organization-document-image { display: block; max-width: 100%; max-height: 72vh; margin: 0 auto; object-fit: contain; }
 .organization-document-text { min-height: 180px; padding: 18px; border: 1px solid #ccc; border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; line-height: 1.6; }
-.attendance-photo{display:block;width:fit-content;margin-top:6px}
-.attendance-photo img{display:block;object-fit:contain;border-radius:6px}
+.attendance-photo{display:inline-flex;flex-direction:column;align-items:flex-start;gap:3px;margin-top:6px;color:inherit;text-decoration:underline}
+.attendance-photo img{display:block;width:96px;height:72px;object-fit:cover;border-radius:6px;border:1px solid #d9caca;background:#fff}
+.attendance-photo span{font-size:11px}
+.attendance-location{display:flex;flex-direction:column;gap:2px;margin-top:7px;line-height:1.35;overflow-wrap:anywhere}
+.attendance-location strong{font-size:11px;letter-spacing:.01em}
+.attendance-location span:last-child{font-size:11px}
+/* Keep native dropdown choices readable across desktop and mobile forms. */
+select,select option{font-size:16px!important;line-height:1.35}

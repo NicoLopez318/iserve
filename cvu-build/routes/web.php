@@ -5,6 +5,7 @@ use App\Http\Controllers\{AuthController,ProfileController,PortalController,Requ
 // Leadership enrollment is completed before portal membership is granted.
 Route::middleware('auth')->group(function () {
  Route::post('/apply/scholarship',[App\Http\Controllers\ScholarOnboardingController::class,'store'])->middleware('throttle:10,1');
+ Route::get('/apply/scholarship',[App\Http\Controllers\ScholarOnboardingController::class,'documents']);
  Route::get('/scholar/submitted/{serviceRequest}',[App\Http\Controllers\ScholarOnboardingController::class,'submitted']);
  Route::get('/scholar/information',[App\Http\Controllers\ScholarOnboardingController::class,'form']);
  Route::post('/scholar/information',[App\Http\Controllers\ScholarOnboardingController::class,'next'])->middleware('throttle:10,1');
@@ -44,6 +45,8 @@ Route::middleware('auth')->group(function(){
  Route::get('/email/verify/{id}/{hash}',[AuthController::class,'verifyEmail'])->middleware('signed')->name('verification.verify');
  Route::post('/email/verification-notification',[AuthController::class,'resendVerification'])->middleware('throttle:3,1')->name('verification.send');
  Route::get('/home',[PortalController::class,'home'])->name('home');
+ Route::get('/submissions',[PortalController::class,'submissions'])->name('submissions');
+ Route::get('/all-submissions',fn()=>redirect('/submissions'));
  Route::view('/transactions','transactions.select');
  Route::view('/community-link','transactions.community');
  Route::get('/apply/{kind}',[RequestController::class,'form']);
@@ -62,21 +65,26 @@ Route::middleware('auth')->group(function(){
  Route::post('/requests/{serviceRequest}/cancel',[RequestController::class,'cancel']);
  Route::post('/requests/{serviceRequest}/revise',[RequestController::class,'revise'])->middleware('verified');
  Route::get('/requests/{serviceRequest}/files/{key}',[RequestController::class,'download']);
+ Route::get('/requests/{serviceRequest}/files/{key}/student-preview',[RequestController::class,'studentImagePreview'])
+  ->middleware('auth')->name('requests.student-image-preview');
  Route::get('/portal/{portal}/{page?}',[PortalController::class,'page']);
  Route::get('/portal/leadership/organization/manage',[PortalController::class,'manageOrganization'])->name('organization.manage');
+ Route::patch('/organization/profile',[PortalController::class,'updateOrganization'])->middleware('verified')->name('organization.update');
  Route::post('/community/clock',[PortalController::class,'clock'])->middleware('verified');
  Route::post('/community/journal',[PortalController::class,'journal'])->middleware('verified');
  Route::post('/attendance/{attendance}/revise',[PortalController::class,'reviseAttendance'])->middleware('verified');
  Route::post('/events/{event}',[PortalController::class,'event'])->middleware('verified');
  Route::post('/posts',[PortalController::class,'post'])->middleware(['verified','throttle:10,1']);
+ Route::get('/posts/{post}/image',[PortalController::class,'postImage'])->middleware('verified')->name('posts.image');
  Route::post('/organization/moderators',[PortalController::class,'moderators'])->middleware('verified');
  Route::post('/posts/{post}/comments',[PortalController::class,'comment'])->middleware(['verified','throttle:20,1']);
  Route::get('/notifications',function(Request $r){
   $user=$r->user();
+  $submissionReminders=\App\Support\SubmissionDocumentReminders::sync($user);
   $items=$user->notifications()->latest()->get();
   $unreadIds=$items->whereNull('read_at')->modelKeys();
   if($unreadIds)$user->unreadNotifications()->whereKey($unreadIds)->update(['read_at'=>now()]);
-  return view('portal.notifications',compact('items'));
+  return view('portal.notifications',compact('items','submissionReminders'));
  });
  Route::middleware('staff')->prefix('staff')->group(function(){
   Route::post('/announcements',[App\Http\Controllers\PublicController::class,'announcement']);
